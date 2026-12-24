@@ -5,7 +5,7 @@ metadata:
     app: web2
   name: web2
 spec:
-  replicas: 2
+  replicas: 3
   selector:
     matchLabels:
       app: web2
