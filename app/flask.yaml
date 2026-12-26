@@ -1,0 +1,52 @@
+# To release: put the image line from the build summary here, and commit.
+# To roll back: put the previous image line back, and commit.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flask
+  labels:
+    app: flask
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: flask
+  template:
+    metadata:
+      labels:
+        app: flask
+    spec:
+      containers:
+        - name: flask
+          image: ghcr.io/li4mdw/argo-practice/flask:a49d55645e66c421b59eadedc66279df7d082aa7@sha256:bc2ad4b6c30608f2ba947ba00023262091f6fc3c303a29d702b0e8be477424da
+          ports:
+            - containerPort: 5000
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: flask
+spec:
+  selector:
+    app: flask
+  ports:
+    - port: 80
+      targetPort: 5000
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: flask
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: flask.lab.test
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: flask
+                port:
+                  number: 80
