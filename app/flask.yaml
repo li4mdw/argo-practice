@@ -7,7 +7,13 @@ metadata:
   labels:
     app: flask
 spec:
-  replicas: 1
+  replicas: 3
+  # Add one new Pod at a time, and keep all 3 old ones until it is ready.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
   selector:
     matchLabels:
       app: flask
@@ -21,6 +27,12 @@ spec:
           image: ghcr.io/li4mdw/argo-practice/flask:b13ba3232790376fa86dee1fd2fcfa2bf3d4ff92@sha256:4f8d5c8865e5533e2c0523868985cafe065dba5a373dcdc2830c07d1e25f24d7
           ports:
             - containerPort: 5000
+          # No traffic, and no further rollout, until /health answers.
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 5000
+            periodSeconds: 5
 ---
 apiVersion: v1
 kind: Service
