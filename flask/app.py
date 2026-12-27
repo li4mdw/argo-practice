@@ -1,6 +1,7 @@
 from flask import Flask, jsonify
 from datetime import datetime
 from pathlib import Path
+import socket
 
 app = Flask(__name__)
 
@@ -25,7 +26,7 @@ def health():
 @app.route("/info")
 def info():
     return jsonify({
-        "hostname": "server01",
+        "hostname": socket.gethostname(),
         "time": datetime.now().isoformat(),
         "nfs_mounted": NFS_DIR.is_mount()
     })
