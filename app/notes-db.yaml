@@ -1,0 +1,96 @@
+# The database behind /notes. Its password is in a Secret called notes-db, made
+# by hand for now, because a plain-text password must never go into Git.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: notes-db
+spec:
+  serviceName: notes-db
+  replicas: 1
+  selector:
+    matchLabels: {app: notes-db}
+  template:
+    metadata:
+      labels: {app: notes-db}
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+          env:
+            - {name: POSTGRES_USER, value: notes}
+            - {name: POSTGRES_DB, value: notes}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: notes-db, key: password}}
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec: {command: [pg_isready, -h, 127.0.0.1, -U, notes]}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+  # Fast local disk, because it's a database. That ties it to one node.
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: local-path
+        resources: {requests: {storage: 1Gi}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: notes-db
+spec:
+  selector: {app: notes-db}
+  ports:
+    - port: 5432
+---
+# Copies the database to storage01 every night, so losing the node or the whole
+# cluster doesn't lose the notes.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: notes-backup
+spec:
+  schedule: "30 2 * * *"
+  timeZone: Australia/Sydney
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels: {app: notes-backup}
+        spec:
+          restartPolicy: Never
+          # storage01 only lets the backup account (2001) write here.
+          securityContext: {runAsUser: 2001, runAsGroup: 2001}
+          containers:
+            - name: backup
+              image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+              env:
+                - {name: PGHOST, value: notes-db}
+                - {name: PGUSER, value: notes}
+                - {name: PGDATABASE, value: notes}
+                - name: PGPASSWORD
+                  valueFrom: {secretKeyRef: {name: notes-db, key: password}}
+              command: [sh, -c]
+              args:
+                - |
+                  # pipefail: fail if pg_dump fails, not only if gzip does.
+                  set -euo pipefail
+                  cd /backups
+                  file=notes-daily-$(date +%Y%m%d-%H%M%S).sql.gz
+                  pg_dump --clean --if-exists | gzip > "$file.partial"
+                  # pg_dump writes this line last, so a cut-off dump won't have it.
+                  gunzip -c "$file.partial" | grep "PostgreSQL database dump complete" > /dev/null
+                  mv "$file.partial" "$file"
+                  if [ "$(date +%d)" = 01 ]; then cp "$file" "notes-monthly-$(date +%Y%m).sql.gz"; fi
+                  find . -maxdepth 1 -name 'notes-daily-*' -mtime +7 -delete
+                  find . -maxdepth 1 -name 'notes-monthly-*' -mtime +62 -delete
+                  ls -lh notes-*
+              volumeMounts:
+                - {name: backups, mountPath: /backups}
+          volumes:
+            - name: backups
+              nfs: {server: 192.168.56.13, path: /srv/nfs/backups}

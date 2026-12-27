@@ -1,0 +1,40 @@
+# Puts the newest nightly backup back into the notes database.
+# WARNING: this replaces the current notes with the ones in the backup.
+#
+# Argo CD doesn't watch this folder, so it only runs when you ask:
+#   curl -s https://raw.githubusercontent.com/li4mdw/argo-practice/main/restore/notes-restore.yaml | sudo k3s kubectl create -f -
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: notes-restore-
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels: {app: notes-restore}
+    spec:
+      restartPolicy: Never
+      securityContext: {runAsUser: 2001, runAsGroup: 2001}
+      containers:
+        - name: restore
+          image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+          env:
+            - {name: PGHOST, value: notes-db}
+            - {name: PGUSER, value: notes}
+            - {name: PGDATABASE, value: notes}
+            - name: PGPASSWORD
+              valueFrom: {secretKeyRef: {name: notes-db, key: password}}
+          command: [sh, -c]
+          args:
+            - |
+              set -euo pipefail
+              file=$(ls /backups/notes-daily-*.sql.gz | tail -1)
+              echo "Restoring $file"
+              # One transaction: if anything fails, the database is left as it was.
+              gunzip -c "$file" | psql -q -v ON_ERROR_STOP=1 --single-transaction > /dev/null
+              psql -c "SELECT count(*) AS notes_restored FROM notes"
+          volumeMounts:
+            - {name: backups, mountPath: /backups, readOnly: true}
+      volumes:
+        - name: backups
+          nfs: {server: 192.168.56.13, path: /srv/nfs/backups, readOnly: true}

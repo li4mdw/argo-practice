@@ -27,6 +27,15 @@ spec:
           image: ghcr.io/li4mdw/argo-practice/flask:e7d935a6bbd75fffa4d02e4c691424ce0b9a7cb4@sha256:6c28fc797f2f80dc2dbc0b3b9295c72615f08aa6f320a9fe85870b9b57e4e4e2
           ports:
             - containerPort: 5000
+          # Where the database is. The password comes from a Secret that isn't in Git.
+          env:
+            - {name: PGHOST, value: notes-db}
+            - {name: PGUSER, value: notes}
+            - {name: PGDATABASE, value: notes}
+            - name: PGPASSWORD
+              valueFrom: {secretKeyRef: {name: notes-db, key: password}}
+          # /health doesn't check the database on purpose. If it did, a database
+          # fault would take every page down, not only /notes.
           # No traffic, and no further rollout, until /health answers.
           readinessProbe:
             httpGet:

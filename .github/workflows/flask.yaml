@@ -30,9 +30,18 @@ jobs:
       - name: Build the image
         run: docker build -t "$IMAGE" flask
 
+      - name: Start a throwaway database to test with
+        run: |
+          docker network create test
+          docker run -d --name db --network test \
+            -e POSTGRES_USER=notes -e POSTGRES_DB=notes -e POSTGRES_PASSWORD=test \
+            postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+          timeout 60 sh -c 'until docker exec db pg_isready -h 127.0.0.1 -U notes; do sleep 1; done'
+
       - name: Test it starts (does /health answer?)
         run: |
-          docker run -d --name test -p 5000:5000 "$IMAGE"
+          docker run -d --name test --network test -p 5000:5000 \
+            -e PGHOST=db -e PGUSER=notes -e PGDATABASE=notes -e PGPASSWORD=test "$IMAGE"
           for try in $(seq 10); do
             if curl -fsS http://localhost:5000/health; then exit 0; fi
             sleep 1

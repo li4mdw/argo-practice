@@ -48,6 +48,11 @@ spec:
                     labels: {severity: warning}
                     annotations:
                       summary: Users are getting errors from the Flask app.
+                  - alert: NotesBackupTooOld
+                    expr: time() - kube_cronjob_status_last_successful_time{namespace="default", cronjob="notes-backup"} > 26 * 3600
+                    labels: {severity: critical}
+                    annotations:
+                      summary: The notes database hasn't been backed up for over 26 hours.
 
         prometheus:
           # Traefik sees every request, so it can count errors for every app.
