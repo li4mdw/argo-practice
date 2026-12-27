@@ -27,7 +27,7 @@ def health():
 def info():
     return jsonify({
         "hostname": socket.gethostname(),
-        "time": datetime.noww().isoformat(),
+        "time": datetime.now().isoformat(),
         "nfs_mounted": NFS_DIR.is_mount()
     })
 
