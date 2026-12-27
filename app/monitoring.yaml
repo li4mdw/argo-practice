@@ -1,0 +1,96 @@
+# Prometheus collects numbers, Alertmanager handles alerts, Grafana draws graphs.
+# This is an Argo CD Application kept in Git, so Argo CD installs it for us.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: monitoring
+  namespace: argocd
+spec:
+  project: default
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated: {selfHeal: true, prune: true}
+    syncOptions: [CreateNamespace=true, ServerSideApply=true, RespectIgnoreDifferences=true]
+  # The chart invents a new Grafana password each time it is rendered. Without
+  # this, self-heal would restart Grafana over and over to "fix" it.
+  ignoreDifferences:
+    - kind: Secret
+      name: monitoring-grafana
+      jsonPointers: [/data/admin-password]
+    - group: apps
+      kind: Deployment
+      name: monitoring-grafana
+      jsonPointers: [/spec/template/metadata/annotations/checksum~1secret]
+  source:
+    repoURL: https://prometheus-community.github.io/helm-charts
+    chart: kube-prometheus-stack
+    targetRevision: 96.11.0
+    helm:
+      releaseName: monitoring
+      valuesObject:
+        # ---- Our own alerts ----
+        additionalPrometheusRulesMap:
+          flask:
+            groups:
+              - name: flask
+                rules:
+                  - alert: FlaskDown
+                    expr: kube_deployment_status_replicas_available{namespace="default", deployment="flask"} == 0
+                    for: 1m
+                    labels: {severity: critical}
+                    annotations:
+                      summary: No Flask Pods are ready, so the app is down.
+                  - alert: FlaskErrors
+                    expr: sum(rate(traefik_service_requests_total{service=~"default-flask-.*", code=~"5.."}[2m])) > 0
+                    for: 1m
+                    labels: {severity: warning}
+                    annotations:
+                      summary: Users are getting errors from the Flask app.
+
+        prometheus:
+          # Traefik sees every request, so it can count errors for every app.
+          additionalPodMonitors:
+            - name: traefik
+              selector:
+                matchLabels: {app.kubernetes.io/name: traefik}
+              namespaceSelector:
+                matchNames: [kube-system]
+              podMetricsEndpoints:
+                - port: metrics
+          ingress:
+            enabled: true
+            ingressClassName: traefik
+            hosts: [prometheus.localhost]
+          prometheusSpec:
+            retention: 2d
+            resources:
+              requests: {cpu: 100m, memory: 400Mi}
+              limits: {memory: 1Gi}
+
+        alertmanager:
+          alertmanagerSpec:
+            resources:
+              requests: {cpu: 10m, memory: 50Mi}
+
+        # Practice only: anyone who can reach Grafana can view it without a login.
+        grafana:
+          ingress:
+            enabled: true
+            ingressClassName: traefik
+            hosts: [grafana.localhost]
+          grafana.ini:
+            auth.anonymous: {enabled: true, org_role: Viewer}
+          resources:
+            requests: {cpu: 50m, memory: 200Mi}
+
+        # K3s runs these inside one process, so there is nothing separate to watch.
+        kubeControllerManager: {enabled: false}
+        kubeScheduler: {enabled: false}
+        kubeProxy: {enabled: false}
+        kubeEtcd: {enabled: false}
+
+        prometheusOperator:
+          admissionWebhooks: {enabled: false}
+          tls: {enabled: false}
