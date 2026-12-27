@@ -24,7 +24,7 @@ spec:
     spec:
       containers:
         - name: flask
-          image: ghcr.io/li4mdw/argo-practice/flask:b13ba3232790376fa86dee1fd2fcfa2bf3d4ff92@sha256:4f8d5c8865e5533e2c0523868985cafe065dba5a373dcdc2830c07d1e25f24d7
+          image: ghcr.io/li4mdw/argo-practice/flask:a9b674bd2482d4bdabffa8ba66f059805aaa338a@sha256:9715e69729d45f4a2f0afc0abd8a1381ecf0eedef59e3f954e9bef8b39be2fe4
           ports:
             - containerPort: 5000
           # No traffic, and no further rollout, until /health answers.
