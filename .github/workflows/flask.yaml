@@ -1,0 +1,62 @@
+# Pull request: build the image and test it. Nothing is released.
+# Merge to main: build, test, store the image, then update app/flask.yaml.
+# Argo CD sees that file change and rolls it out.
+name: Flask
+
+on:
+  pull_request:
+    paths: ["flask/**", ".github/workflows/flask.yaml"]
+  push:
+    branches: [main]
+    paths: ["flask/**", ".github/workflows/flask.yaml"]
+
+permissions:
+  contents: write
+  packages: write
+
+# One release at a time, so two merges can't overwrite each other.
+concurrency:
+  group: flask-${{ github.ref }}
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}/flask:${{ github.sha }}
+
+jobs:
+  flask:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Build the image
+        run: docker build -t "$IMAGE" flask
+
+      - name: Test it (does /health answer?)
+        run: |
+          docker run -d --name test -p 5000:5000 "$IMAGE"
+          for try in $(seq 10); do
+            if curl -fsS http://localhost:5000/health; then exit 0; fi
+            sleep 1
+          done
+          echo "::error::The app never answered on /health. Its logs are below."
+          docker logs test
+          exit 1
+
+      # Everything below runs only after a merge, and only if the test passed.
+      - name: Store the image
+        if: github.event_name == 'push'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE"
+
+      - name: Release it (update app/flask.yaml)
+        if: github.event_name == 'push'
+        run: |
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE" | cut -d@ -f2)
+          git pull --ff-only origin main
+          sed -i "s|image: ghcr.io/.*/flask:.*|image: ${IMAGE}@${digest}|" app/flask.yaml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Release flask ${GITHUB_SHA::7}"
+          git push origin HEAD:main

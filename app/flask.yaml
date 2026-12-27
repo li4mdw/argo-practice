@@ -1,5 +1,5 @@
-# To release: put the image line from the build summary here, and commit.
-# To roll back: put the previous image line back, and commit.
+# The build workflow updates the image line below after every merge.
+# To roll back: revert the last "Release flask" commit.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
