@@ -30,7 +30,7 @@ jobs:
       - name: Build the image
         run: docker build -t "$IMAGE" flask
 
-      - name: Test it (does /health answer?)
+      - name: Test it starts (does /health answer?)
         run: |
           docker run -d --name test -p 5000:5000 "$IMAGE"
           for try in $(seq 10); do
@@ -40,6 +40,26 @@ jobs:
           echo "::error::The app never answered on /health. Its logs are below."
           docker logs test
           exit 1
+
+      # Asks the app for its own list of endpoints, so new ones are tested too.
+      - name: Test every endpoint
+        run: |
+          paths=$(docker exec test python -c '
+          from app import app
+          for rule in app.url_map.iter_rules():
+              if "GET" in rule.methods and not rule.arguments:
+                  print(rule.rule)')
+          failed=0
+          for path in $paths; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:5000$path")
+            echo "$code $path"
+            if [ "$code" != 200 ]; then failed=1; fi
+          done
+          if [ -z "$paths" ] || [ "$failed" = 1 ]; then
+            echo "::error::An endpoint didn't return 200. The app's logs are below."
+            docker logs test
+            exit 1
+          fi
 
       # Everything below runs only after a merge, and only if the test passed.
       - name: Store the image
