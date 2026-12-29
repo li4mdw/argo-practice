@@ -1,0 +1,140 @@
+# Reads an app's official docs and proposes how to deploy it. You start it by hand.
+#
+#   docs -> reader agent -> checked facts -> writer agent -> checked files -> branch
+#
+# You open the pull request and decide. Neither agent can run commands, use the
+# internet or push anything.
+name: Docs agent
+
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: The app's name, in lower case
+        default: jellyfin
+      docs_repo:
+        description: The GitHub repo that holds its official docs
+        default: jellyfin/jellyfin.org
+      docs_path:
+        description: The docs folder in that repo
+        default: docs
+
+permissions: {}
+
+concurrency: docs-agent
+
+# Makes a step fail if any command in a pipe fails.
+defaults:
+  run: {shell: bash}
+
+env:
+  APP: ${{ inputs.app }}
+  CLAUDE_VERSION: 2.1.358
+
+jobs:
+  read:
+    name: Read the docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {contents: read}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+
+      - name: Get the docs
+        env:
+          REPO: ${{ inputs.docs_repo }}
+          DOCS: ${{ inputs.docs_path }}
+        run: |
+          [[ "$APP" =~ ^[a-z][a-z0-9-]{1,30}$ ]] || { echo "::error::Bad app name"; exit 1; }
+          [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "::error::Bad repo"; exit 1; }
+          [[ "$DOCS" =~ ^[A-Za-z0-9_/.-]+$ && "$DOCS" != *..* ]] || { echo "::error::Bad path"; exit 1; }
+          git clone -q --depth 1 "https://github.com/$REPO" "$RUNNER_TEMP/repo"
+          mkdir -p "$RUNNER_TEMP/work/docs"
+          # Text pages only: no links to other files, no settings, no code.
+          cd "$RUNNER_TEMP/repo/$DOCS"
+          find . -type f \( -name '*.md' -o -name '*.mdx' \) -not -path '*/.*' -not -name CLAUDE.md \
+            -exec cp --parents {} "$RUNNER_TEMP/work/docs" \;
+          echo "$APP" > "$RUNNER_TEMP/work/app.txt"
+          echo "LINK=https://github.com/$REPO/blob/$(git rev-parse HEAD)/$DOCS" >> "$GITHUB_ENV"
+
+      - name: Install Claude Code
+        run: npm install -g "@anthropic-ai/claude-code@$CLAUDE_VERSION"
+
+      - name: Reader agent (can only read the docs folder)
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || { echo "::error::Add the CLAUDE_CODE_OAUTH_TOKEN secret first"; exit 1; }
+          cd "$RUNNER_TEMP/work"
+          claude -p "$(cat "$GITHUB_WORKSPACE/agent/1-reader.md")" \
+            --model sonnet --tools Read,Grep,Glob --restricted --safe-mode --strict-mcp-config \
+            --max-turns 40 --max-budget-usd 2 --no-session-persistence \
+            --json-schema "$(cat "$GITHUB_WORKSPACE/agent/1-reader.schema.json")" \
+            --output-format json < /dev/null > "$RUNNER_TEMP/answer.json" || true
+
+      - name: Check every fact against the docs
+        run: |
+          python3 agent/2-check-facts.py "$RUNNER_TEMP/answer.json" "$RUNNER_TEMP/work/docs" "$LINK" facts.json \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # The docs say "latest", which changes. Pin the exact image instead.
+      - name: Pin the image
+        run: |
+          image=$(jq -r .image facts.json)
+          [[ "${image##*/}" == *:* ]] || image="$image:latest"
+          digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo "::error::No digest for $image"; exit 1; }
+          jq --arg name "$APP" --arg image "$image@$digest" '{name: $name} + . + {image: $image}' facts.json > pinned.json
+          cat pinned.json
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with: {name: facts, path: pinned.json}
+
+  write:
+    name: Write the files
+    needs: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {contents: write}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with: {name: facts, path: "${{ runner.temp }}/facts"}
+
+      - name: Install Claude Code
+        run: npm install -g "@anthropic-ai/claude-code@$CLAUDE_VERSION"
+
+      - name: Writer agent (sees the checked facts, never the docs)
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/work/examples"
+          cp app/flask.yaml app/notes-db.yaml "$RUNNER_TEMP/work/examples"
+          cp "$RUNNER_TEMP/facts/pinned.json" "$RUNNER_TEMP/work/facts.json"
+          cd "$RUNNER_TEMP/work"
+          claude -p "$(cat "$GITHUB_WORKSPACE/agent/3-writer.md")" \
+            --model sonnet --tools Read,Grep,Glob --restricted --safe-mode --strict-mcp-config \
+            --max-turns 20 --max-budget-usd 2 --no-session-persistence \
+            --json-schema "$(cat "$GITHUB_WORKSPACE/agent/3-writer.schema.json")" \
+            --output-format json < /dev/null > "$RUNNER_TEMP/answer.json" || true
+
+      - name: Check the files
+        run: |
+          python3 agent/4-check-files.py "$RUNNER_TEMP/answer.json" "$RUNNER_TEMP/facts/pinned.json" "app/$APP.yaml" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Only this step can write to the repo, and only to its own branch.
+      - name: Push a branch for you to review
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -qc "agent/$APP"
+          git add "app/$APP.yaml"
+          git commit -qm "Propose $APP, from its docs"
+          git push -q --force "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" "agent/$APP"
+          echo "**Next:** [review it and open the pull request](https://github.com/$GITHUB_REPOSITORY/compare/main...agent/$APP?expand=1)" >> "$GITHUB_STEP_SUMMARY"

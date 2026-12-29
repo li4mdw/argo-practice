@@ -1,0 +1,19 @@
+# Tests the code that checks the agents' answers.
+name: Agent checks
+
+on:
+  pull_request:
+    paths: ["agent/**", ".github/workflows/agent-checks.yaml"]
+  push:
+    branches: [main]
+    paths: ["agent/**", ".github/workflows/agent-checks.yaml"]
+
+permissions: {contents: read}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+      - run: python3 -m unittest discover -v agent
