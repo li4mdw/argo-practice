@@ -1,0 +1,15 @@
+# Rules for the leak check in .github/workflows/leaks.yaml.
+[extend]
+useDefault = true
+
+# Plain Kubernetes Secrets never belong in Git, however weak the password looks.
+[[rules]]
+id = "plain-kubernetes-secret"
+description = "A plain Secret. Encrypt it with kubeseal and commit the SealedSecret instead."
+regex = '''(?m)^kind:[ \t]*["']?Secret["']?[ \t]*(?:#.*)?$'''
+path = '''\.ya?ml$'''
+
+# kubeseal's output is encrypted, so it is safe to commit. It always starts with Ag.
+[[allowlists]]
+regexTarget = "line"
+regexes = ['''^\s+[\w.-]+:\s*Ag[A-Za-z0-9+/=]{300,}\s*$''']
