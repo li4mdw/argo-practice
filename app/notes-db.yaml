@@ -81,6 +81,8 @@ spec:
                   # pipefail: fail if pg_dump fails, not only if gzip does.
                   set -euo pipefail
                   cd /backups
+                  # The database may still be starting, such as after a node restart.
+                  for try in $(seq 30); do pg_isready -q -t 2 && break; sleep 2; done
                   file=notes-daily-$(date +%Y%m%d-%H%M%S).sql.gz
                   pg_dump --clean --if-exists | gzip > "$file.partial"
                   # pg_dump writes this line last, so a cut-off dump won't have it.

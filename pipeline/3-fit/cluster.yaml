@@ -1,12 +1,12 @@
 # What the system agent knows about the cluster. GitHub can't reach the real one,
 # so keep this up to date by hand.
 nodes: 3
-# What each node can use, and what everything running on it uses now. Measured
-# with "kubectl top nodes" on 2026-12-30: k3s01, k3s02, k3s03.
-memory_per_node_mi: 3925
+# What each node can use: 5120 MB, less about 170 that Linux keeps. Then what was
+# in use on k3s01, k3s02 and k3s03, from "kubectl top nodes" on 2026-12-30.
+memory_per_node_mi: 4950
 memory_used_mi: [2748, 2434, 2979]
-# All three nodes' disks share one 15 GB space on the PC.
-storage_free_gi: 10
+# All three nodes' disks share one 20 GB space on the PC. Some is left spare.
+storage_free_gi: 15
 storage:
   local-path: Fast disk on one node. The app can't move to another node. Backed up every night.
   temporary: Lost when the Pod is replaced. Only for things that can be recreated.
