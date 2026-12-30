@@ -122,6 +122,8 @@ def attacks(app, software, system, earlier, disputed, out):
     print("## Attacks\n\n| Breaker | Attack | What it does | Used? |\n|---|---|---|---|")
     for breaker, file in (("Software", software), ("System", system)):
         answer, cost = answer_from(file)
+        if not old and not answer["attacks"]:
+            stop(f"The {breaker.lower()} breaker wrote no attacks. It said: {tidy(answer['looked_at'], 500)}")
         for a in answer["attacks"]:
             why = bad_attack(a, running, taken)
             print(f"| {breaker} | {tidy(a['name'], 50)} | {tidy(a['tries'], 300)} | {'No: ' + why if why else 'Yes'} |")
@@ -129,7 +131,7 @@ def attacks(app, software, system, earlier, disputed, out):
                 a["event_on"] = "" if a["event"] == "none" else a["event_on"]
                 chosen.append(a | {"breaker": breaker})
                 taken.add(a["name"])
-        print(f"| {breaker} | | {tidy(cost)} | |")
+        print(f"| {breaker} | | {tidy(answer['looked_at'], 500)} {tidy(cost)} | |")
     Path(out).write_text(json.dumps(chosen, indent=2))
 
 

@@ -5,8 +5,10 @@ What you can read:
 - earlier.json: attacks already tried, and what happened
 
 Write up to 4 attacks. Choose the ones most likely to find a real fault in this
-app, after reading its files. Don't repeat earlier ones. If nothing worthwhile is
-left, return an empty list. That is a good answer.
+app, after reading its files. Don't repeat earlier ones. If earlier.json is empty,
+this is the first round: always write at least 2, even if you expect them to hold.
+Later, if nothing worthwhile is left, return an empty list. That is a good answer.
+In "looked_at", say in one or two sentences what you considered and left out.
 
 How an attack runs, in a sandbox cluster that is thrown away afterwards:
 - "script" is Python 3.13, standard library only, in its own Pod. It has 60

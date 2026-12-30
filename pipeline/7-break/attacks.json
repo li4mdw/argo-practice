@@ -1,8 +1,9 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["attacks"],
+  "required": ["looked_at", "attacks"],
   "properties": {
+    "looked_at": {"type": "string"},
     "attacks": {
       "type": "array",
       "maxItems": 4,

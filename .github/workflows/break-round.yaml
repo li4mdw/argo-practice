@@ -48,7 +48,12 @@ jobs:
       - name: "Agent: write attacks"
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-        run: pipeline/ask.sh "pipeline/7-break/${{ matrix.breaker }}" "$WORK" "${{ matrix.breaker }}.json" Read,Grep,Glob
+        run: |
+          # The first round needs attacks. Ask once more if there are none.
+          for try in 1 2; do
+            pipeline/ask.sh "pipeline/7-break/${{ matrix.breaker }}" "$WORK" "${{ matrix.breaker }}.json" Read,Grep,Glob
+            if [ "$(jq length earlier.json)" -gt 0 ] || jq -e '.structured_output.attacks | length > 0' "${{ matrix.breaker }}.json"; then break; fi
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with: {name: "attacks-${{ inputs.round }}-${{ matrix.breaker }}", path: "${{ matrix.breaker }}.json"}
 
