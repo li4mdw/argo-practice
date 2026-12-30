@@ -10,7 +10,7 @@ runs:
   using: composite
   steps:
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-      with: {pattern: "state-*", path: states}
+      with: {pattern: "state-*", merge-multiple: true, path: states}
     - shell: bash
       run: |
         echo '[]' > earlier.json; echo '[]' > ever.json; echo '{}' > disputed.json

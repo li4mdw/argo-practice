@@ -24,6 +24,7 @@ defaults:
 env:
   APP: ${{ inputs.app }}
   CLAUDE_VERSION: 2.1.358
+  ROUND: ${{ inputs.round }}
   WORK: ${{ github.workspace }}/../work
 
 jobs:
@@ -75,14 +76,14 @@ jobs:
           python3 pipeline/7-break/check.py attacks "$APP" in/software.json in/system.json earlier.json disputed.json attacks.json | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: ./.github/actions/sandbox
       - name: Run each attack in the sandbox
-        run: python3 pipeline/6-sandbox/attack.py http://localhost:8080/ attacks.json results.json
+        run: mkdir -p "out/results-$ROUND" && python3 pipeline/6-sandbox/attack.py http://localhost:8080/ attacks.json "out/results-$ROUND/results.json"
       - name: What broke?
         id: result
         run: |
-          python3 pipeline/7-break/check.py results results.json | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "broken=$(jq 'any(.[]; .result == "BROKEN")' results.json)" >> "$GITHUB_OUTPUT"
+          python3 pipeline/7-break/check.py results "out/results-$ROUND/results.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "broken=$(jq 'any(.[]; .result == "BROKEN")' "out/results-$ROUND/results.json")" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with: {name: "results-${{ inputs.round }}", path: results.json}
+        with: {name: "results-${{ inputs.round }}", path: out}
 
   fix:
     name: "Agent: fix what broke"
@@ -101,7 +102,7 @@ jobs:
         run: |
           mkdir -p "$WORK/files"
           cp -r app restore "$WORK"
-          jq '[.[] | select(.result == "BROKEN")]' in/results.json > "$WORK/broken.json"
+          jq '[.[] | select(.result == "BROKEN")]' "in/results-$ROUND/results.json" > "$WORK/broken.json"
           python3 pipeline/7-break/check.py target "$APP" | jq -r '.may_change[]' | xargs -I{} cp --parents {} "$WORK/files"
       - name: "Agent: fix it"
         env:
@@ -109,12 +110,13 @@ jobs:
         run: pipeline/ask.sh pipeline/7-break/fix "$WORK" answer.json Read,Grep,Glob
       - name: "Code: is the fix allowed?"
         run: |
-          python3 pipeline/7-break/check.py fix answer.json in/results.json "$APP" disputed.json | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 pipeline/7-break/check.py fix answer.json "in/results-$ROUND/results.json" "$APP" disputed.json | tee -a "$GITHUB_STEP_SUMMARY"
           git diff
-          mkdir -p state
-          jq --slurpfile old ever.json '$old[0] + [.[] | select(.result == "BROKEN") | .name] | unique' in/results.json > state/ever.json
-          cp in/results.json state/earlier.json
-          cp disputed.json state/
-          python3 pipeline/7-break/check.py target "$APP" | jq -r '.may_change[]' | xargs -I{} cp --parents {} state/
+          # Each round's files go in a folder of their own, so rounds can't mix.
+          mkdir -p "out/state-$ROUND"
+          jq --slurpfile old ever.json '$old[0] + [.[] | select(.result == "BROKEN") | .name] | unique' "in/results-$ROUND/results.json" > "out/state-$ROUND/ever.json"
+          cp "in/results-$ROUND/results.json" "out/state-$ROUND/earlier.json"
+          cp disputed.json "out/state-$ROUND/"
+          python3 pipeline/7-break/check.py target "$APP" | jq -r '.may_change[]' | xargs -I{} cp --parents {} "out/state-$ROUND/"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with: {name: "state-${{ inputs.round }}", path: state}
+        with: {name: "state-${{ inputs.round }}", path: out}
