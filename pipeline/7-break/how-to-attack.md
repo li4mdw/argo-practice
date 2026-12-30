@@ -18,6 +18,7 @@ How an attack runs, in a sandbox cluster that is thrown away afterwards:
 - Reach things by their Service name, such as http://flask or notes-db:5432.
   From outside, use http://traefik.kube-system with the Host header set to
   <name>.lab.test. The nightly backups were just run, and are in /backups.
+  They were taken before any attack, so they won't hold what an attack saved.
   storage01 (192.168.56.13) and the internet don't exist here, so failing to reach
   them proves nothing. Don't test that.
 - "event" is done for you to the workload named in "event_on". stop: it is
