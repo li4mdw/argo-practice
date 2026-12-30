@@ -1,0 +1,239 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "port",
+    "health_path",
+    "volumes",
+    "settings",
+    "needs",
+    "internet",
+    "backup",
+    "upgrades",
+    "suspicious"
+  ],
+  "properties": {
+    "port": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "quote",
+            "file"
+          ],
+          "properties": {
+            "value": {
+              "type": "integer"
+            },
+            "quote": {
+              "type": "string"
+            },
+            "file": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "health_path": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "quote",
+            "file"
+          ],
+          "properties": {
+            "value": {
+              "type": "string"
+            },
+            "quote": {
+              "type": "string"
+            },
+            "file": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "volumes": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "value",
+          "use",
+          "quote",
+          "file"
+        ],
+        "properties": {
+          "value": {
+            "type": "string"
+          },
+          "use": {
+            "enum": [
+              "database",
+              "config",
+              "data",
+              "media",
+              "cache"
+            ]
+          },
+          "quote": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "settings": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "value",
+          "secret",
+          "example",
+          "quote",
+          "file"
+        ],
+        "properties": {
+          "value": {
+            "type": "string",
+            "description": "The variable's name"
+          },
+          "secret": {
+            "type": "boolean"
+          },
+          "example": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "quote": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "needs": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "value",
+          "quote",
+          "file"
+        ],
+        "properties": {
+          "value": {
+            "type": "string",
+            "description": "The service's name, as the docs write it"
+          },
+          "quote": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "internet": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "quote",
+            "file"
+          ],
+          "properties": {
+            "quote": {
+              "type": "string"
+            },
+            "file": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "backup": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "quote",
+            "file"
+          ],
+          "properties": {
+            "quote": {
+              "type": "string"
+            },
+            "file": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "upgrades": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "quote",
+            "file"
+          ],
+          "properties": {
+            "quote": {
+              "type": "string"
+            },
+            "file": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "suspicious": {
+      "type": "string",
+      "description": "Empty if nothing looked wrong"
+    }
+  }
+}

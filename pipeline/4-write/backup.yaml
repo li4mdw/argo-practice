@@ -1,0 +1,76 @@
+# Copies the app's folder to storage01 every night and keeps 14 copies.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: CLAIM-backup
+spec:
+  schedule: "45 2 * * *"
+  timeZone: Australia/Sydney
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels: {app: CLAIM-backup}
+        spec:
+          restartPolicy: Never
+          # First, as the app's user: make a safe copy. A database in use can't
+          # just be copied, so SQLite files go through SQLite's own backup.
+          initContainers:
+            - name: copy
+              image: python:3.13-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e
+              resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+              command: [python, -c]
+              args:
+                - |
+                  import os, shutil, sqlite3, tarfile
+                  for folder, _, files in os.walk("/data"):
+                      to = "/work/copy" + folder[len("/data"):]
+                      os.makedirs(to, exist_ok=True)
+                      for name in files:
+                          old, new = f"{folder}/{name}", f"{to}/{name}"
+                          if os.path.islink(old) or not os.path.isfile(old):
+                              continue
+                          with open(old, "rb") as f:
+                              is_database = f.read(16) == b"SQLite format 3\0"
+                          if is_database:
+                              source, target = sqlite3.connect(old), sqlite3.connect(new)
+                              source.backup(target)
+                              if target.execute("PRAGMA integrity_check").fetchone() != ("ok",):
+                                  raise SystemExit(f"{old} is damaged")
+                              target.close(), source.close()
+                          elif not name.endswith(("-wal", "-shm")):
+                              shutil.copy2(old, new)
+                  with tarfile.open("/work/backup.tar.gz", "w:gz") as tar:
+                      tar.add("/work/copy", ".")
+                  shutil.rmtree("/work/copy")
+              volumeMounts:
+                - {name: data, mountPath: /data}
+                - {name: work, mountPath: /work}
+          # Then, as the backup account: storage01 lets no one else write here.
+          containers:
+            - name: store
+              image: python:3.13-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e
+              securityContext: {runAsUser: 2001, runAsGroup: 2001}
+              resources: {requests: {cpu: 50m, memory: 32Mi}, limits: {memory: 128Mi}}
+              command: [sh, -c]
+              args:
+                - |
+                  set -eu
+                  file=/backups/CLAIM-$(date +%Y%m%d-%H%M%S).tar.gz
+                  cp /work/backup.tar.gz "$file.partial"
+                  tar -tzf "$file.partial" > /dev/null
+                  mv "$file.partial" "$file"
+                  ls -1t /backups/CLAIM-*.tar.gz | tail -n +15 | xargs -r rm --
+                  ls -lh /backups/CLAIM-*
+              volumeMounts:
+                - {name: work, mountPath: /work}
+                - {name: backups, mountPath: /backups}
+          volumes:
+            - name: data
+              persistentVolumeClaim: {claimName: CLAIM}
+            - name: work
+              emptyDir: {}
+            - name: backups
+              nfs: {server: 192.168.56.13, path: /srv/nfs/backups}
