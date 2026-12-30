@@ -27,6 +27,7 @@ spec:
           image: ghcr.io/li4mdw/argo-practice/flask:288c1a0bc13726fef895b4f672317ef59ed367e8@sha256:b5d05a3dcc9ca0a1345cfd325b38f5ab512c339edaa39a3de12160dadd3b9a70
           ports:
             - containerPort: 5000
+          resources: {requests: {cpu: 20m, memory: 64Mi}, limits: {memory: 256Mi}}
           # Where the database is. The password comes from a Secret that isn't in Git.
           env:
             - {name: PGHOST, value: notes-db}
