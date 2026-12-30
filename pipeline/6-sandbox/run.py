@@ -129,41 +129,76 @@ def pretend_storage01(thing):
             pretend_storage01(item)
 
 
+def finishes(job, text):
+    for _ in range(60):
+        status = json.loads(kubectl("get", job, "-o", "json").stdout).get("status", {})
+        if status.get("succeeded") or any(c["type"] == "Failed" for c in status.get("conditions", [])):
+            break
+        time.sleep(3)
+    done = bool(status.get("succeeded"))
+    report(done, text)
+    if not done:
+        print(kubectl("logs", job, "--all-containers", "--tail=30", check=False).stdout)
+    return done
+
+
 def job_runs(obj):
     """Run a scheduled job now, instead of waiting for tonight."""
     name = obj["metadata"]["name"]
     before = set(BACKUPS.iterdir())
     kubectl("create", "job", f"{name}-now", f"--from=cronjob/{name}")
-    for _ in range(60):
-        status = json.loads(kubectl("get", "job", f"{name}-now", "-o", "json").stdout).get("status", {})
-        if status.get("succeeded") or any(c["type"] == "Failed" for c in status.get("conditions", [])):
-            break
-        time.sleep(3)
-    report(bool(status.get("succeeded")), f"{label(obj)} runs")
-    if not status.get("succeeded"):
-        print(kubectl("logs", f"job/{name}-now", "--all-containers", "--tail=30", check=False).stdout)
-    elif "backup" in name:
+    if finishes(f"job/{name}-now", f"{label(obj)} runs") and "backup" in name:
         new = [f for f in set(BACKUPS.iterdir()) - before if f.stat().st_size > 100]
         report(bool(new), f"{label(obj)} saved a file: {', '.join(f'{f.name} ({f.stat().st_size} bytes)' for f in new) or 'none'}")
+
+
+def backups_restore(objects, url):
+    """A backup only counts if it can be put back. Back up, lose the data, restore it."""
+    for o in (o for o in objects if o["kind"] == "CronJob"):
+        job_runs(o)
+    own_tests(url, "lose")
+    for file in sorted(Path("restore").glob("*.yaml")):
+        job = yaml.safe_load(file.read_text())
+        pretend_storage01(job)
+        name = kubectl("create", "-f", "-", "-o", "name", stdin=yaml.safe_dump(job)).stdout.strip()
+        finishes(name, f"{file} puts the backup back")
+    own_tests(url, "restored")
 
 
 def own_tests(url, when):
     """Tests that know what a certain app should do. Each is a script."""
     for test in sorted((Path(__file__).parent / "tests").glob("*.sh")):
         run = subprocess.run([test, when], env={**os.environ, "URL": url}, text=True, capture_output=True, timeout=120)
-        report(run.returncode == 0, f"test {test.stem}, {when} the restarts")
+        report(run.returncode == 0, f"test {test.stem}: {when}")
         print("      " + (run.stdout + run.stderr).strip()[-1500:])
 
 
-def main(url, folder="app"):
+def build_our_own(objects):
+    """Test the code in this repo, not the image that was released last time."""
+    for dockerfile in Path(".").glob("*/Dockerfile"):
+        name = dockerfile.parent.name
+        boxes = [b for boxes in find(objects, "containers") for b in boxes if f"/{name}:" in b["image"]]
+        if boxes:
+            image = f"sandbox/{name}:from-source"
+            subprocess.run(["docker", "build", "-q", "-t", image, name], check=True, timeout=300)
+            subprocess.run(["k3d", "image", "import", image, "-c", CLUSTER.removeprefix("k3d-")], check=True, timeout=120)
+            for box in boxes:
+                box["image"] = image
+
+
+def load(folder="app"):
     objects = [o for f in sorted(Path(folder).glob("*.yaml")) for o in yaml.safe_load_all(f.read_text()) if o]
     for o in objects:
         if o["kind"] in SKIP:
             print(f"SKIP  {label(o)}")
     objects = [o for o in objects if o["kind"] not in SKIP]
-
     pretend_storage01(objects)
+    build_our_own(objects)
+    return objects
 
+
+def deploy(objects):
+    """Start everything. Returns the apps, or nothing if one didn't start."""
     # Made-up passwords, so the real ones never leave the real cluster.
     needed = {}
     for ref in find(objects, "secretKeyRef"):
@@ -172,17 +207,26 @@ def main(url, folder="app"):
 
     kubectl("apply", "-f", "-", stdin=yaml.safe_dump_all(fakes + objects))
     report(True, f"the cluster accepted all {len(objects)} objects")
-
     apps = [o for o in objects if o["kind"] in {"Deployment", "StatefulSet"}]
-    if all([started(o, "after the first start") for o in apps]):
+    return apps if all([started(o, "after the first start") for o in apps]) else []
+
+
+def main(url, folder="app"):
+    objects = load(folder)
+    apps = deploy(objects)
+    if apps:
         answers(objects, url, "after the first start")
         own_tests(url, "before")
-        for o in (o for o in objects if o["kind"] == "CronJob"):
-            job_runs(o)
+        backups_restore(objects, url)
         for o in apps:
             survives_restart(o)
         answers(objects, url, "after the restarts")
         own_tests(url, "after")
+        # Attacks that worked once, before they were fixed. They must never work again.
+        import attack
+        if old := attack.kept():
+            for a in attack.run_all(old, apps):
+                report(a["result"] == "HELD", f"old attack {a['name']} no longer works")
 
     print(f"\n{len(failures)} problem(s) found.")
     sys.exit(1 if failures else 0)
@@ -190,6 +234,8 @@ def main(url, folder="app"):
 
 if __name__ == "__main__":
     try:
+        # attack.py shares this file's list of failures, so there must be only one copy.
+        sys.modules["run"] = sys.modules["__main__"]
         main(*sys.argv[1:])
-    except (RuntimeError, subprocess.TimeoutExpired) as error:
+    except (RuntimeError, subprocess.SubprocessError) as error:
         sys.exit(f"FAIL  {error}")

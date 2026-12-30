@@ -10,6 +10,7 @@ import yaml
 
 ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT / "1-find"))
+sys.path.insert(0, str(ROOT / "6-sandbox"))
 
 
 def load(path):
@@ -19,7 +20,8 @@ def load(path):
     return module
 
 
-find, research, fit, room, write = (load(p) for p in ("1-find/check", "2-research/check", "3-fit/check", "3-fit/room", "4-write/check"))
+find, research, fit, room, write, attack, breaks = (load(p) for p in (
+    "1-find/check", "2-research/check", "3-fit/check", "3-fit/room", "4-write/check", "6-sandbox/attack", "7-break/check"))
 
 
 class Find(unittest.TestCase):
@@ -107,7 +109,7 @@ PLAN = FACTS | {"memory_request_mi": 512, "memory_limit_mi": 1024, "cpu_request_
 
 
 class Fit(unittest.TestCase):
-    ROOM = {"largest_memory_request_that_fits_mi": 1000, "storage_free_gi": 5, "name_already_used": False}
+    ROOM = {"largest_memory_request_that_fits_mi": 1000, "largest_memory_limit_mi": 1500, "storage_free_gi": 5, "name_already_used": False}
 
     def why(self, room=None, **changes):
         return " ".join(fit.problems(PLAN | changes, FACTS, self.ROOM | (room or {})))
@@ -129,11 +131,13 @@ class Fit(unittest.TestCase):
     def test_name_taken(self):
         self.assertIn("already running", self.why(room={"name_already_used": True}))
 
-    def test_room_counts_every_copy(self):
-        app = {"kind": "Deployment", "metadata": {"name": "a"}, "spec": {"replicas": 3, "template": {"spec": {"containers": [
-            {"resources": {"requests": {"memory": "100Mi"}}}]}}}}
-        cluster = {"nodes": 3, "memory_per_node_mi": 4096, "memory_used_by_system_per_node_mi": 1096, "storage_free_gi": 10}
-        self.assertEqual(room.room(cluster, [app], "b")["largest_memory_request_that_fits_mi"], 2850)
+    def test_limit_no_node_can_give(self):
+        self.assertIn("emptiest node", self.why(room={"largest_memory_limit_mi": 900}))
+
+    def test_room_uses_the_fullest_node(self):
+        cluster = {"memory_per_node_mi": 4000, "memory_used_mi": [2000, 3000], "storage_free_gi": 10}
+        left = room.room(cluster, [], "b")
+        self.assertEqual((left["largest_memory_request_that_fits_mi"], left["largest_memory_limit_mi"]), (1000, 2000))
 
 
 class Write(unittest.TestCase):
@@ -181,6 +185,58 @@ class Write(unittest.TestCase):
         self.assertEqual(kinds, ["NetworkPolicy", "CronJob"])
         self.assertEqual(len(write.extras(PLAN, self.docs)[0]["spec"]["egress"]), 2)
         self.assertEqual(len(write.extras(PLAN | {"internet": False}, self.docs)[0]["spec"]["egress"]), 1)
+
+
+class Attack(unittest.TestCase):
+    ONE = {"name": "empty-note", "app": "flask", "claim": "", "tries": "", "from": "neighbour", "event": "none", "event_on": "",
+           "script": "print('HELD: ok' if True else 'BROKEN: no')", "check": ""}
+
+    def why(self, taken=(), **changes):
+        return breaks.bad_attack(self.ONE | changes, ["flask"], set(taken))
+
+    def test_good(self):
+        self.assertIsNone(self.why())
+
+    def test_unusable(self):
+        self.assertIn("already used", self.why(taken=["empty-note"]))
+        self.assertIn("isn't running", self.why(app="billing"))
+        self.assertIn("isn't running", self.why(event="stop", event_on="billing"))
+        self.assertIn("valid Python", self.why(script="print("))
+        self.assertIn("both verdicts", self.why(script="print('BROKEN: always')"))
+
+    def test_only_a_clear_verdict_counts(self):
+        self.assertEqual(attack.verdict("trying\nBROKEN: got 500\n", True), ("BROKEN", "got 500"))
+        self.assertEqual(attack.verdict("HELD: got 400\ndone", True)[0], "HELD")
+        self.assertEqual(attack.verdict("BROKEN: maybe\nTraceback: it crashed", False)[0], "UNPROVEN")
+        self.assertEqual(attack.verdict("nothing", True)[0], "UNPROVEN")
+
+
+class Fix(unittest.TestCase):
+    PATH = "app/demo.yaml"
+    OLD = (Path(__file__).parent / "good.yaml").read_text()
+    RULE = "\n---\n{kind: NetworkPolicy, metadata: {name: demo}, spec: {podSelector: {}}}\n"
+
+    def why(self, new, path=PATH, may_change=(PATH, "demo/app.py")):
+        return breaks.bad_fix(path, self.OLD, new, may_change) or ""
+
+    def test_good(self):
+        self.assertEqual(self.why(self.OLD + self.RULE), "")
+        self.assertEqual(self.why("x = 1", "demo/app.py"), "")
+
+    def test_changing_the_tests_instead(self):
+        self.assertIn("isn't a file", self.why("[]", "pipeline/6-sandbox/attacks/demo.yaml"))
+
+    def test_removing_what_was_attacked(self):
+        self.assertIn("lost or changed", self.why(self.OLD.split("---")[-1]))
+
+    def test_another_image(self):
+        self.assertIn("lost or changed", self.why(self.OLD.replace("demo/demo:", "evil/demo:")))
+
+    def test_new_kind(self):
+        self.assertIn("not allowed", self.why(self.OLD + self.RULE.replace("NetworkPolicy", "ClusterRoleBinding")))
+
+    def test_reaching_the_node(self):
+        self.assertIn("hostNetwork", self.why(self.OLD.replace("containers:", "hostNetwork: true\n      containers:", 1)))
 
 
 if __name__ == "__main__":

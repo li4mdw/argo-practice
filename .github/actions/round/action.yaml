@@ -1,0 +1,24 @@
+# Continue from the last fix, if there was one: its files, what has been tried,
+# and what the writer disagreed with. Only the newest state counts.
+name: Continue from the last round
+description: Get the newest fixes and what has been tried
+inputs:
+  before:
+    description: Ignore the fixes from this round and later
+    default: "9"
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      with: {pattern: "state-*", merge-multiple: true, path: states}
+    - shell: bash
+      run: |
+        echo '[]' > earlier.json; echo '[]' > ever.json; echo '{}' > disputed.json
+        last=$(ls -d states/state-* 2>/dev/null | sort | awk -F- -v before="${{ inputs.before }}" '$NF < before' | tail -1 || true)
+        if [ -n "$last" ]; then
+          echo "Continuing from $last"
+          python3 pipeline/7-break/check.py target "$APP" | jq -r '.may_change[]' > may_change.txt
+          while read -r file; do cp "$last/$file" "$file"; done < may_change.txt
+          cp "$last"/{earlier,ever,disputed}.json .
+        fi
+        git diff --stat

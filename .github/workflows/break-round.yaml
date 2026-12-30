@@ -1,0 +1,122 @@
+# One round of "3. Break an app". Don't run this yourself.
+#
+# The attacks are code that an agent wrote. They only run in the "Try" job, which
+# has no secrets, inside a sandbox cluster with no internet.
+name: Break, one round
+
+on:
+  workflow_call:
+    inputs:
+      app: {type: string, required: true}
+      round: {type: number, required: true}
+      last: {type: boolean, default: false}
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: {required: true}
+    outputs:
+      broken:
+        value: ${{ jobs.try.outputs.broken }}
+
+permissions: {contents: read}
+
+defaults:
+  run: {shell: bash}
+
+env:
+  APP: ${{ inputs.app }}
+  CLAUDE_VERSION: 2.1.358
+  ROUND: ${{ inputs.round }}
+  WORK: ${{ github.workspace }}/../work
+
+jobs:
+  attack:
+    name: Agent, ${{ matrix.breaker }} breaker
+    strategy:
+      matrix: {breaker: [software, system]}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+      - uses: ./.github/actions/round
+      - run: npm install -g "@anthropic-ai/claude-code@$CLAUDE_VERSION"
+      - name: What the breaker may read
+        run: |
+          mkdir -p "$WORK/source"
+          python3 pipeline/7-break/check.py target "$APP" | tee "$WORK/target.json"
+          cp -r app restore "$WORK"
+          if [ -f "$APP/Dockerfile" ]; then cp -r "$APP/." "$WORK/source"; fi
+          cp earlier.json "$WORK/earlier.json"
+      - name: "Agent: write attacks"
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          # The first round needs attacks. Ask once more if there are none.
+          for try in 1 2; do
+            pipeline/ask.sh "pipeline/7-break/${{ matrix.breaker }}" "$WORK" "${{ matrix.breaker }}.json" Read,Grep,Glob
+            if [ "$(jq length earlier.json)" -gt 0 ] || jq -e '.structured_output.attacks | length > 0' "${{ matrix.breaker }}.json"; then break; fi
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with: {name: "attacks-${{ inputs.round }}-${{ matrix.breaker }}", path: "${{ matrix.breaker }}.json"}
+
+  try:
+    name: "Code: try the attacks"
+    needs: attack
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    outputs:
+      broken: ${{ steps.result.outputs.broken }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+      - uses: ./.github/actions/round
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with: {pattern: "attacks-${{ inputs.round }}-*", merge-multiple: true, path: in}
+      - name: Can these attacks be used?
+        run: |
+          python3 pipeline/7-break/check.py attacks "$APP" in/software.json in/system.json earlier.json disputed.json ever.json attacks.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: ./.github/actions/sandbox
+      - name: Run each attack in the sandbox
+        run: mkdir -p "out/results-$ROUND" && python3 pipeline/6-sandbox/attack.py http://localhost:8080/ attacks.json "out/results-$ROUND/results.json"
+      - name: What broke?
+        id: result
+        run: |
+          python3 pipeline/7-break/check.py results "out/results-$ROUND/results.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "broken=$(jq 'any(.[]; .result == "BROKEN")' "out/results-$ROUND/results.json")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with: {name: "results-${{ inputs.round }}", path: out}
+
+  fix:
+    name: "Agent: fix what broke"
+    needs: try
+    if: needs.try.outputs.broken == 'true' && !inputs.last
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+      - uses: ./.github/actions/round
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with: {pattern: "results-${{ inputs.round }}", merge-multiple: true, path: in}
+      - run: npm install -g "@anthropic-ai/claude-code@$CLAUDE_VERSION"
+      - name: What the writer may read
+        run: |
+          mkdir -p "$WORK/files"
+          cp -r app restore "$WORK"
+          jq '[.[] | select(.result == "BROKEN")]' "in/results-$ROUND/results.json" > "$WORK/broken.json"
+          python3 pipeline/7-break/check.py target "$APP" | jq -r '.may_change[]' | xargs -I{} cp --parents {} "$WORK/files"
+      - name: "Agent: fix it"
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: pipeline/ask.sh pipeline/7-break/fix "$WORK" answer.json Read,Grep,Glob
+      - name: "Code: is the fix allowed?"
+        run: |
+          python3 pipeline/7-break/check.py fix answer.json "in/results-$ROUND/results.json" "$APP" disputed.json | tee -a "$GITHUB_STEP_SUMMARY"
+          git diff
+          # Each round's files go in a folder of their own, so rounds can't mix.
+          mkdir -p "out/state-$ROUND"
+          jq --slurpfile old ever.json '$old[0] + [.[] | select(.result == "BROKEN") | .name] | unique' "in/results-$ROUND/results.json" > "out/state-$ROUND/ever.json"
+          cp "in/results-$ROUND/results.json" "out/state-$ROUND/earlier.json"
+          cp disputed.json "out/state-$ROUND/"
+          python3 pipeline/7-break/check.py target "$APP" | jq -r '.may_change[]' | xargs -I{} cp --parents {} "out/state-$ROUND/"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with: {name: "state-${{ inputs.round }}", path: out}
