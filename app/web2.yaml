@@ -18,5 +18,5 @@ spec:
       containers:
       - image: nginx:stable@sha256:3365b0811db5367912f2591c660ec6b4ec3795f3a9e02f675104d1bd25bbb652
         name: nginx
-        resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+        resources: {requests: {cpu: 10m, memory: 32Mi}}
 status: {}
