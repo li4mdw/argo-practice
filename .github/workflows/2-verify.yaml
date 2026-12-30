@@ -11,10 +11,10 @@ name: "2. Verify a change"
 
 on:
   pull_request:
-    paths: ["app/**", "flask/**", "pipeline/**", ".github/actions/**", ".github/workflows/2-verify.yaml"]
+    paths: ["app/**", "flask/**", "restore/**", "pipeline/**", ".github/actions/**", ".github/workflows/2-verify.yaml"]
   push:
     branches: [main, "try/**"]
-    paths: ["app/**", "flask/**", "pipeline/**", ".github/actions/**", ".github/workflows/2-verify.yaml"]
+    paths: ["app/**", "flask/**", "restore/**", "pipeline/**", ".github/actions/**", ".github/workflows/2-verify.yaml"]
 
 permissions: {contents: read}
 

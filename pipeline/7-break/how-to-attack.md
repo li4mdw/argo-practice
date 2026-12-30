@@ -1,7 +1,7 @@
 
 What you can read:
 - target.json: the app under attack, and the names of everything running
-- app: the Kubernetes files. source: the app's own code, if it is ours
+- app: the Kubernetes files. restore: the job that puts a backup back. source: the app's own code, if it is ours
 - earlier.json: attacks already tried, and what happened
 
 Write up to 4 attacks. Choose the ones most likely to find a real fault in this

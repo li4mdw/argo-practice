@@ -42,7 +42,7 @@ jobs:
         run: |
           mkdir -p "$WORK/source"
           python3 pipeline/7-break/check.py target "$APP" | tee "$WORK/target.json"
-          cp -r app "$WORK/app"
+          cp -r app restore "$WORK"
           if [ -f "$APP/Dockerfile" ]; then cp -r "$APP/." "$WORK/source"; fi
           cp earlier.json "$WORK/earlier.json"
       - name: "Agent: write attacks"
@@ -95,6 +95,7 @@ jobs:
       - name: What the writer may read
         run: |
           mkdir -p "$WORK/files"
+          cp -r app restore "$WORK"
           jq '[.[] | select(.result == "BROKEN")]' in/results.json > "$WORK/broken.json"
           python3 pipeline/7-break/check.py target "$APP" | jq -r '.may_change[]' | xargs -I{} cp --parents {} "$WORK/files"
       - name: "Agent: fix it"

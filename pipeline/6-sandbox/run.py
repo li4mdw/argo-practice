@@ -129,29 +129,47 @@ def pretend_storage01(thing):
             pretend_storage01(item)
 
 
+def finishes(job, text):
+    for _ in range(60):
+        status = json.loads(kubectl("get", job, "-o", "json").stdout).get("status", {})
+        if status.get("succeeded") or any(c["type"] == "Failed" for c in status.get("conditions", [])):
+            break
+        time.sleep(3)
+    done = bool(status.get("succeeded"))
+    report(done, text)
+    if not done:
+        print(kubectl("logs", job, "--all-containers", "--tail=30", check=False).stdout)
+    return done
+
+
 def job_runs(obj):
     """Run a scheduled job now, instead of waiting for tonight."""
     name = obj["metadata"]["name"]
     before = set(BACKUPS.iterdir())
     kubectl("create", "job", f"{name}-now", f"--from=cronjob/{name}")
-    for _ in range(60):
-        status = json.loads(kubectl("get", "job", f"{name}-now", "-o", "json").stdout).get("status", {})
-        if status.get("succeeded") or any(c["type"] == "Failed" for c in status.get("conditions", [])):
-            break
-        time.sleep(3)
-    report(bool(status.get("succeeded")), f"{label(obj)} runs")
-    if not status.get("succeeded"):
-        print(kubectl("logs", f"job/{name}-now", "--all-containers", "--tail=30", check=False).stdout)
-    elif "backup" in name:
+    if finishes(f"job/{name}-now", f"{label(obj)} runs") and "backup" in name:
         new = [f for f in set(BACKUPS.iterdir()) - before if f.stat().st_size > 100]
         report(bool(new), f"{label(obj)} saved a file: {', '.join(f'{f.name} ({f.stat().st_size} bytes)' for f in new) or 'none'}")
+
+
+def backups_restore(objects, url):
+    """A backup only counts if it can be put back. Back up, lose the data, restore it."""
+    for o in (o for o in objects if o["kind"] == "CronJob"):
+        job_runs(o)
+    own_tests(url, "lose")
+    for file in sorted(Path("restore").glob("*.yaml")):
+        job = yaml.safe_load(file.read_text())
+        pretend_storage01(job)
+        name = kubectl("create", "-f", "-", "-o", "name", stdin=yaml.safe_dump(job)).stdout.strip()
+        finishes(name, f"{file} puts the backup back")
+    own_tests(url, "restored")
 
 
 def own_tests(url, when):
     """Tests that know what a certain app should do. Each is a script."""
     for test in sorted((Path(__file__).parent / "tests").glob("*.sh")):
         run = subprocess.run([test, when], env={**os.environ, "URL": url}, text=True, capture_output=True, timeout=120)
-        report(run.returncode == 0, f"test {test.stem}, {when} the restarts")
+        report(run.returncode == 0, f"test {test.stem}: {when}")
         print("      " + (run.stdout + run.stderr).strip()[-1500:])
 
 
@@ -199,8 +217,7 @@ def main(url, folder="app"):
     if apps:
         answers(objects, url, "after the first start")
         own_tests(url, "before")
-        for o in (o for o in objects if o["kind"] == "CronJob"):
-            job_runs(o)
+        backups_restore(objects, url)
         for o in apps:
             survives_restart(o)
         answers(objects, url, "after the restarts")

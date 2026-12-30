@@ -168,8 +168,7 @@ def main(url, attacks_file, out):
     if apps:
         run.answers(objects, url, "before the attacks")
         run.own_tests(url, "before")
-        for o in (o for o in objects if o["kind"] == "CronJob"):
-            run.job_runs(o)
+        run.backups_restore(objects, url)
     # A fix that breaks normal use is worse than the fault it fixed.
     results = [{"name": f"normal-use-{n}", "claim": "the app works before any attack", "result": "BROKEN", "evidence": text}
                for n, text in enumerate(run.failures, 1)]

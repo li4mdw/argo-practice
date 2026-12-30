@@ -3,6 +3,8 @@ seen twice in a sandbox cluster.
 
 - broken.json: each attack, the claim it broke, its script and what it saw
 - files: the files you may change. You can't change anything else.
+- app and restore: everything else that runs, now or in an emergency. It must all
+  keep working, so check what connects to anything you lock down.
 
 Fix the cause, not the symptom, with the smallest change that works. Don't special
 case the attack: the same attack will run again, and so will new ones. The app
