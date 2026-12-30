@@ -1,0 +1,98 @@
+# Attacks that worked, until they were fixed. Stage 6 runs them on every change.
+- name: db-network-isolation
+  app: notes-db
+  claim: Only the flask app should be able to open a network connection to the notes database, not every
+    pod in the namespace.
+  tries: From an unrelated neighbour pod with no flask labels or credentials, open a raw TCP connection
+    to notes-db:5432 and see whether it is accepted.
+  from: neighbour
+  event: none
+  event_on: ''
+  script: |
+    import socket
+    try:
+        s = socket.create_connection(("notes-db", 5432), timeout=5)
+        s.close()
+        print("BROKEN: an unrelated pod could open a TCP connection to notes-db:5432 with no NetworkPolicy blocking it")
+    except OSError as e:
+        print(f"HELD: connection to notes-db:5432 was refused/blocked: {e}")
+  check: ''
+- name: null-byte-note
+  app: flask
+  claim: Sending a note containing an embedded NUL byte, which Postgres text columns cannot store, should
+    be rejected with a 4xx response, not crash the request with a server error.
+  tries: POST to /notes with a body containing an embedded NUL byte and check the HTTP status returned.
+  from: neighbour
+  event: none
+  event_on: ''
+  script: |
+    import urllib.request, urllib.error
+    body = b'hello\x00world-nulbyte-test'
+    req = urllib.request.Request('http://flask/notes', data=body, method='POST')
+    try:
+        resp = urllib.request.urlopen(req, timeout=10)
+        print(f'RESULT status={resp.getcode()}')
+    except urllib.error.HTTPError as e:
+        print(f'RESULT status={e.code}')
+    except Exception as e:
+        print(f'RESULT error={e}')
+  check: |
+    import os
+    out = os.environ.get('FIRST_OUTPUT', '')
+    if 'status=400' in out or 'status=422' in out:
+        print(f'HELD: {out.strip()}')
+    elif 'status=500' in out or 'error=' in out:
+        print(f'BROKEN: server returned a 5xx or connection error for a NUL byte in note text: {out.strip()}')
+    else:
+        print(f'HELD: {out.strip()}')
+- name: interrupted-upload
+  app: flask
+  claim: If a client sends a POST to /notes and is cut off partway through the body, no partial or corrupt
+    note should ever be saved, and the app should stay healthy.
+  tries: Open a raw socket to flask, send POST headers declaring a large Content-Length, write only the
+    first 500 bytes of a uniquely-marked body, then close the connection before finishing, and check afterwards
+    that no partial note was saved.
+  from: neighbour
+  event: none
+  event_on: ''
+  script: |
+    import socket, time
+
+    marker = 'PARTIAL-MARK-' + str(time.time())
+    body_full = marker.encode() + b'-filler' + b'X' * 50000
+    payload = (
+        f'POST /notes HTTP/1.1\r\nHost: flask\r\nContent-Length: {len(body_full)}\r\nConnection: close\r\n\r\n'
+    ).encode()
+
+    s = socket.create_connection(('flask', 80), timeout=10)
+    s.sendall(payload)
+    s.sendall(body_full[:500])
+    s.close()
+    print(f'RESULT marker={marker} sent_partial=True')
+  check: |
+    import urllib.request, os, time, json
+    out = os.environ.get('FIRST_OUTPUT', '')
+    marker = None
+    for part in out.split():
+        if part.startswith('marker='):
+            marker = part.split('=', 1)[1]
+    time.sleep(3)
+    try:
+        r = urllib.request.urlopen('http://flask/notes', timeout=10)
+        notes = json.loads(r.read())
+        texts = ' '.join(n['text'] for n in notes)
+    except Exception as e:
+        print(f'BROKEN: could not read back /notes after an interrupted upload: {e}')
+    else:
+        if marker and marker in texts:
+            print(f'BROKEN: a note from an upload that was cut off mid-stream was saved anyway: {out.strip()}')
+        else:
+            try:
+                h = urllib.request.urlopen('http://flask/health', timeout=10)
+                healthy = h.getcode() == 200
+            except Exception:
+                healthy = False
+            if healthy:
+                print(f'HELD: no partial note saved and app stayed healthy, output was: {out.strip()}')
+            else:
+                print(f'BROKEN: app unhealthy after an interrupted upload: {out.strip()}')
