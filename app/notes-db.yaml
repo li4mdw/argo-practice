@@ -46,6 +46,24 @@ spec:
   ports:
     - port: 5432
 ---
+# Only the app, the nightly backup and the restore Job (restore/) may connect to
+# the database. Anything new that needs it has to be added here.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: notes-db
+spec:
+  podSelector:
+    matchLabels: {app: notes-db}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: flask}}
+        - podSelector: {matchLabels: {app: notes-backup}}
+        - podSelector: {matchLabels: {app: notes-restore}}
+      ports:
+        - {protocol: TCP, port: 5432}
+---
 # Copies the database to storage01 every night, so losing the node or the whole
 # cluster doesn't lose the notes.
 apiVersion: batch/v1
