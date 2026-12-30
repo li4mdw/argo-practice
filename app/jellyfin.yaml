@@ -1,0 +1,237 @@
+# Proposed by the pipeline (.github/workflows/1-propose.yaml).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: jellyfin-config
+spec:
+  accessModes:
+  - ReadWriteOnce
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 3Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jellyfin
+  labels:
+    app: jellyfin
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: jellyfin
+  template:
+    metadata:
+      labels:
+        app: jellyfin
+    spec:
+      containers:
+      - name: jellyfin
+        image: docker.io/jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771
+        ports:
+        - containerPort: 8096
+        resources:
+          requests:
+            cpu: 250m
+            memory: 512Mi
+          limits:
+            memory: 2048Mi
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8096
+          periodSeconds: 5
+        volumeMounts:
+        - name: config
+          mountPath: /config
+        - name: cache
+          mountPath: /cache
+        - name: media
+          mountPath: /media
+      volumes:
+      - name: config
+        persistentVolumeClaim:
+          claimName: jellyfin-config
+      - name: cache
+        emptyDir: {}
+      - name: media
+        emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: jellyfin
+spec:
+  selector:
+    app: jellyfin
+  ports:
+  - port: 80
+    targetPort: 8096
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: jellyfin
+spec:
+  ingressClassName: traefik
+  rules:
+  - host: jellyfin.lab.test
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: jellyfin
+            port:
+              number: 80
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: jellyfin
+spec:
+  podSelector:
+    matchLabels:
+      app: jellyfin
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: traefik
+    ports:
+    - port: 8096
+      protocol: TCP
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+    ports:
+    - port: 53
+      protocol: UDP
+    - port: 53
+      protocol: TCP
+  - to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+        - 169.254.0.0/16
+    ports:
+    - port: 443
+      protocol: TCP
+    - port: 80
+      protocol: TCP
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: jellyfin-config-backup
+spec:
+  schedule: 45 2 * * *
+  timeZone: Australia/Sydney
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            app: jellyfin-config-backup
+        spec:
+          restartPolicy: Never
+          initContainers:
+          - name: copy
+            image: python:3.13-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e
+            resources:
+              requests:
+                cpu: 50m
+                memory: 64Mi
+              limits:
+                memory: 256Mi
+            command:
+            - python
+            - -c
+            args:
+            - |
+              import os, shutil, sqlite3, tarfile
+              for folder, _, files in os.walk("/data"):
+                  to = "/work/copy" + folder[len("/data"):]
+                  os.makedirs(to, exist_ok=True)
+                  for name in files:
+                      old, new = f"{folder}/{name}", f"{to}/{name}"
+                      if os.path.islink(old) or not os.path.isfile(old):
+                          continue
+                      with open(old, "rb") as f:
+                          is_database = f.read(16) == b"SQLite format 3\0"
+                      if is_database:
+                          source, target = sqlite3.connect(old), sqlite3.connect(new)
+                          source.backup(target)
+                          if target.execute("PRAGMA integrity_check").fetchone() != ("ok",):
+                              raise SystemExit(f"{old} is damaged")
+                          target.close(), source.close()
+                      elif not name.endswith(("-wal", "-shm")):
+                          shutil.copy2(old, new)
+              with tarfile.open("/work/backup.tar.gz", "w:gz") as tar:
+                  tar.add("/work/copy", ".")
+              shutil.rmtree("/work/copy")
+            volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: work
+              mountPath: /work
+          containers:
+          - name: store
+            image: python:3.13-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e
+            securityContext:
+              runAsUser: 2001
+              runAsGroup: 2001
+            resources:
+              requests:
+                cpu: 50m
+                memory: 32Mi
+              limits:
+                memory: 128Mi
+            command:
+            - sh
+            - -c
+            args:
+            - |
+              set -eu
+              file=/backups/jellyfin-config-$(date +%Y%m%d-%H%M%S).tar.gz
+              cp /work/backup.tar.gz "$file.partial"
+              tar -tzf "$file.partial" > /dev/null
+              mv "$file.partial" "$file"
+              ls -1t /backups/jellyfin-config-*.tar.gz | tail -n +15 | xargs -r rm --
+              ls -lh /backups/jellyfin-config-*
+            volumeMounts:
+            - name: work
+              mountPath: /work
+            - name: backups
+              mountPath: /backups
+          volumes:
+          - name: data
+            persistentVolumeClaim:
+              claimName: jellyfin-config
+          - name: work
+            emptyDir: {}
+          - name: backups
+            nfs:
+              server: 192.168.56.13
+              path: /srv/nfs/backups
