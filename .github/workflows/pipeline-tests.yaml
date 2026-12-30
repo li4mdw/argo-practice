@@ -1,12 +1,12 @@
 # Tests the code that checks the agents' answers.
-name: Agent checks
+name: Pipeline tests
 
 on:
   pull_request:
-    paths: ["agent/**", ".github/workflows/agent-checks.yaml"]
+    paths: ["pipeline/**", ".github/workflows/pipeline-tests.yaml"]
   push:
     branches: [main]
-    paths: ["agent/**", ".github/workflows/agent-checks.yaml"]
+    paths: ["pipeline/**", ".github/workflows/pipeline-tests.yaml"]
 
 permissions: {contents: read}
 
@@ -16,4 +16,4 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: {persist-credentials: false}
-      - run: python3 -m unittest discover -v agent
+      - run: python3 -m unittest discover -v pipeline/tests

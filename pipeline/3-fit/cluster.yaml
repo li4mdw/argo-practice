@@ -1,0 +1,16 @@
+# What the system agent knows about the cluster. GitHub can't reach the real one,
+# so keep this up to date by hand.
+nodes: 3
+memory_per_node_mi: 4096
+# K3s, monitoring and Argo CD. An estimate: check it with "kubectl top nodes".
+memory_used_by_system_per_node_mi: 1800
+# All three nodes' disks share one 15 GB space on the PC.
+storage_free_gi: 10
+storage:
+  local-path: Fast disk on one node. The app can't move to another node. Backed up every night.
+  temporary: Lost when the Pod is replaced. Only for things that can be recreated.
+gpu: false
+users: 1
+notes:
+  - There is no shared storage for media yet.
+  - Apps are reached through Traefik at name.lab.test, over plain HTTP, on a private network.

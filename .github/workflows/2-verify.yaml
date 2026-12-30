@@ -1,17 +1,20 @@
-# Every change to app/ must pass the rules and really run before you merge it.
+# Every change to app/ must pass these stages before you merge it.
 #
-#   rules (seconds)  ->  try it in a throwaway cluster (minutes)
+#   5. Rules     is it allowed?                      (seconds)
+#   6. Sandbox   does it really run on a cluster?    (minutes)
+#   Then you decide. After the merge, Argo CD deploys it.
 #
-# The cluster lives on GitHub's machine and is deleted afterwards. It can't reach
-# the real one. Push a branch called try/<anything> to test without a pull request.
-name: Verify
+# The sandbox cluster lives on GitHub's machine and is deleted afterwards. It
+# can't reach the real one. Push a branch called try/<anything> to test without
+# a pull request.
+name: "2. Verify a change"
 
 on:
   pull_request:
-    paths: ["app/**", "verify/**", ".github/workflows/verify.yaml"]
+    paths: ["app/**", "pipeline/**", ".github/workflows/2-verify.yaml"]
   push:
     branches: [main, "try/**"]
-    paths: ["app/**", "verify/**", ".github/workflows/verify.yaml"]
+    paths: ["app/**", "pipeline/**", ".github/workflows/2-verify.yaml"]
 
 permissions: {contents: read}
 
@@ -20,7 +23,7 @@ defaults:
 
 jobs:
   rules:
-    name: Rules
+    name: 5. Rules
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -33,11 +36,11 @@ jobs:
           echo "06b8f3ca7b5626473be8fb4d343ad54ab84e317142766f72420e7d44b80942e2  k.tgz" | sha256sum -c
           tar xzf k.tgz -C "$RUNNER_TEMP" kyverno
 
-      - name: Check every app against verify/rules
-        run: '"$RUNNER_TEMP/kyverno" apply verify/rules/ --resource app/'
+      - name: Check every app against the rules
+        run: '"$RUNNER_TEMP/kyverno" apply pipeline/5-rules/ --resource app/'
 
-  try-it:
-    name: Try it in a throwaway cluster
+  sandbox:
+    name: 6. Sandbox
     needs: rules
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -46,13 +49,16 @@ jobs:
         with: {persist-credentials: false}
 
       # The same K3s version as the real cluster, with Traefik and local-path.
-      - name: Start the throwaway cluster
+      - name: Start the sandbox cluster
         run: |
           curl -sSfLo k3d https://github.com/k3d-io/k3d/releases/download/v5.9.0/k3d-linux-amd64
           echo "06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0  k3d" | sha256sum -c
           chmod +x k3d
-          ./k3d cluster create throwaway --wait --timeout 180s -p "8080:80@loadbalancer" \
+          # Stands in for storage01, so backups can run.
+          mkdir -m 777 /tmp/sandbox-backups
+          ./k3d cluster create sandbox --wait --timeout 180s -p "8080:80@loadbalancer" \
+            -v /tmp/sandbox-backups:/tmp/sandbox-backups@all \
             --image rancher/k3s:v1.37.4-k3s1@sha256:df13d70f3ae9f8b4fc60516ef6c78d6f7da7367e41016611ed9a7f2e9b804f9a
 
       - name: Deploy everything and test it
-        run: python3 verify/try-it.py http://localhost:8080/
+        run: python3 pipeline/6-sandbox/run.py http://localhost:8080/

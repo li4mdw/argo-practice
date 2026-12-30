@@ -1,0 +1,38 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["memory_request_mi", "memory_limit_mi", "cpu_request_m", "storage", "concerns"],
+  "properties": {
+    "memory_request_mi": {"type": "integer"},
+    "memory_limit_mi": {"type": "integer"},
+    "cpu_request_m": {"type": "integer"},
+    "storage": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "kind", "size_gi"],
+        "properties": {
+          "path": {"type": "string"},
+          "kind": {"enum": ["local-path", "temporary"]},
+          "size_gi": {"type": "integer"}
+        }
+      }
+    },
+    "concerns": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["level", "about", "why"],
+        "properties": {
+          "level": {"enum": ["blocker", "warning"]},
+          "about": {"type": "string", "description": "A few words"},
+          "why": {"type": "string", "description": "One or two sentences"}
+        }
+      }
+    }
+  }
+}

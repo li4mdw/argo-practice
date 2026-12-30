@@ -1,8 +1,8 @@
-"""Deploys everything in app/ to a throwaway cluster and checks that it works.
+"""Stage 6: deploys everything in app/ to a sandbox cluster and checks it works.
 
-Usage: try-it.py URL [FOLDER]     URL is where the cluster's Ingress answers.
+Usage: run.py URL [FOLDER]     URL is where the cluster's Ingress answers.
 
-Refuses to run on any cluster except the throwaway one.
+Refuses to run on any cluster except the sandbox.
 """
 import base64
 import json
@@ -15,8 +15,10 @@ from pathlib import Path
 
 import yaml
 
-CLUSTER = "k3d-throwaway"
-# These need things a throwaway cluster doesn't have, such as Argo CD or the
+CLUSTER = "k3d-sandbox"
+# Stands in for storage01, which the sandbox can't reach.
+BACKUPS = Path("/tmp/sandbox-backups")
+# These need things the sandbox doesn't have, such as Argo CD or the
 # private key that decrypts passwords.
 SKIP = {"Application", "SealedSecret"}
 MARK = "written-before-the-restart"
@@ -102,7 +104,7 @@ def replacement(obj, old):
 
 def survives_restart(obj):
     for folder in storage(obj):
-        file = f"{folder}/.try-it"
+        file = f"{folder}/.sandbox-test"
         old = pods_of(obj)[0]
         name = old["metadata"]["name"]
         kubectl("exec", name, "--", "sh", "-c", f"echo {MARK} > {file} && sync")
@@ -112,6 +114,37 @@ def survives_restart(obj):
         if new:
             found = kubectl("exec", new, "--", "cat", file, check=False).stdout.strip()
             report(found == MARK, f"{label(obj)} kept its files in {folder}")
+
+
+def pretend_storage01(thing):
+    """Point NFS volumes at a folder in the sandbox, so backups can really run."""
+    if isinstance(thing, dict):
+        if "nfs" in thing:
+            del thing["nfs"]
+            thing["hostPath"] = {"path": str(BACKUPS)}
+        for value in thing.values():
+            pretend_storage01(value)
+    elif isinstance(thing, list):
+        for item in thing:
+            pretend_storage01(item)
+
+
+def job_runs(obj):
+    """Run a scheduled job now, instead of waiting for tonight."""
+    name = obj["metadata"]["name"]
+    before = set(BACKUPS.iterdir())
+    kubectl("create", "job", f"{name}-now", f"--from=cronjob/{name}")
+    for _ in range(60):
+        status = json.loads(kubectl("get", "job", f"{name}-now", "-o", "json").stdout).get("status", {})
+        if status.get("succeeded") or any(c["type"] == "Failed" for c in status.get("conditions", [])):
+            break
+        time.sleep(3)
+    report(bool(status.get("succeeded")), f"{label(obj)} runs")
+    if not status.get("succeeded"):
+        print(kubectl("logs", f"job/{name}-now", "--all-containers", "--tail=30", check=False).stdout)
+    elif "backup" in name:
+        new = [f for f in set(BACKUPS.iterdir()) - before if f.stat().st_size > 100]
+        report(bool(new), f"{label(obj)} saved a file: {', '.join(f'{f.name} ({f.stat().st_size} bytes)' for f in new) or 'none'}")
 
 
 def own_tests(url, when):
@@ -129,6 +162,8 @@ def main(url, folder="app"):
             print(f"SKIP  {label(o)}")
     objects = [o for o in objects if o["kind"] not in SKIP]
 
+    pretend_storage01(objects)
+
     # Made-up passwords, so the real ones never leave the real cluster.
     needed = {}
     for ref in find(objects, "secretKeyRef"):
@@ -142,6 +177,8 @@ def main(url, folder="app"):
     if all([started(o, "after the first start") for o in apps]):
         answers(objects, url, "after the first start")
         own_tests(url, "before")
+        for o in (o for o in objects if o["kind"] == "CronJob"):
+            job_runs(o)
         for o in apps:
             survives_restart(o)
         answers(objects, url, "after the restarts")

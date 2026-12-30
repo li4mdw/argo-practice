@@ -1,0 +1,166 @@
+# Give it an app's name. It works out how to run that app on this cluster, and
+# proposes the files on a branch.
+#
+#   1. Find       where is the official image and documentation?
+#   2. Research   what does the app need?             (software agent)
+#   3. Fit        does it suit our cluster?           (system agent)
+#   4. Write      the Kubernetes files                (writer agent)
+#   Then you open the pull request, which starts "2. Verify a change".
+#
+# In every stage an agent suggests, then code checks its answer. Only checked
+# values go on to the next stage. No agent can run commands or push anything.
+# Each stage's prompt, answer format and check are in pipeline/<stage>.
+name: "1. Propose an app"
+
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: The app's name, in lower case, such as jellyfin
+        required: true
+      decision:
+        description: Your answer, if stage 3 stopped and asked you to decide something
+      docs_repo:
+        description: Only if it can't confirm the docs itself. A repo you have checked
+      docs_path:
+        description: The docs folder in that repo
+
+permissions: {}
+
+concurrency: propose
+
+# "shell: bash" makes a step fail if any command in a pipe fails.
+defaults:
+  run: {shell: bash}
+
+env:
+  APP: ${{ inputs.app }}
+  CLAUDE_VERSION: 2.1.358
+  WORK: ${{ github.workspace }}/../work
+
+jobs:
+  find:
+    name: 1. Find
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {contents: read}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+      - name: Check the name
+        run: |
+          [[ "$APP" =~ ^[a-z][a-z0-9-]{1,30}$ ]] || { echo "::error::Use lower case letters, digits and dashes"; exit 1; }
+          mkdir "$WORK" && echo "$APP" > "$WORK/app.txt"
+      - run: npm install -g "@anthropic-ai/claude-code@$CLAUDE_VERSION"
+      - name: "Agent: find the official image and docs"
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          pipeline/ask.sh pipeline/1-find "$WORK" answer.json Read,WebSearch
+      - name: "Code: is it really official?"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DOCS_REPO: ${{ inputs.docs_repo }}
+          DOCS_PATH: ${{ inputs.docs_path }}
+        run: |
+          python3 pipeline/1-find/check.py answer.json "$APP" found.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with: {name: found, path: found.json}
+
+  research:
+    name: 2. Research
+    needs: find
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {contents: read}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with: {pattern: "found", merge-multiple: true, path: in}
+      - name: Get the docs
+        run: |
+          repo=$(jq -r .docs_repo in/found.json); path=$(jq -r .docs_path in/found.json)
+          git clone -q --depth 1 "https://github.com/$repo" "$RUNNER_TEMP/repo"
+          mkdir -p "$WORK/docs" && echo "$APP" > "$WORK/app.txt"
+          # Text pages only: no links to other files, no settings, no code.
+          cd "$RUNNER_TEMP/repo/$path"
+          find . -type f \( -name '*.md' -o -name '*.mdx' \) -not -path '*/.*' -not -name CLAUDE.md \
+            -exec cp --parents {} "$WORK/docs" \;
+          echo "LINK=https://github.com/$repo/blob/$(git rev-parse HEAD)/$path" >> "$GITHUB_ENV"
+      - run: npm install -g "@anthropic-ai/claude-code@$CLAUDE_VERSION"
+      - name: "Agent: read the docs"
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          pipeline/ask.sh pipeline/2-research "$WORK" answer.json Read,Grep,Glob
+      - name: "Code: is every quote really in the docs?"
+        run: |
+          python3 pipeline/2-research/check.py answer.json in/found.json "$WORK/docs" "$LINK" facts.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with: {name: facts, path: facts.json}
+
+  fit:
+    name: 3. Fit
+    needs: research
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {contents: read}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with: {pattern: "facts", merge-multiple: true, path: in}
+      - name: Work out how much room is left
+        env:
+          DECISION: ${{ inputs.decision }}
+        run: |
+          python3 pipeline/3-fit/room.py pipeline/3-fit/cluster.yaml app "$APP" | tee room.json
+          mkdir -p "$WORK" && cp -r app "$WORK/apps" && cp pipeline/3-fit/cluster.yaml room.json in/facts.json "$WORK"
+          echo "${DECISION:-Nothing yet.}" > "$WORK/decision.txt"
+      - run: npm install -g "@anthropic-ai/claude-code@$CLAUDE_VERSION"
+      - name: "Agent: decide how it should run here"
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          pipeline/ask.sh pipeline/3-fit "$WORK" answer.json Read,Grep,Glob
+      - name: "Code: do the decisions fit the real numbers?"
+        run: |
+          python3 pipeline/3-fit/check.py answer.json in/facts.json room.json plan.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with: {name: plan, path: plan.json}
+
+  write:
+    name: 4. Write
+    needs: fit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {contents: write}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with: {pattern: "plan", merge-multiple: true, path: in}
+      - name: Give it the plan and two examples, but not the docs
+        run: mkdir -p "$WORK/examples" && cp app/flask.yaml app/notes-db.yaml "$WORK/examples" && cp in/plan.json "$WORK"
+      - run: npm install -g "@anthropic-ai/claude-code@$CLAUDE_VERSION"
+      - name: "Agent: write the files"
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          pipeline/ask.sh pipeline/4-write "$WORK" answer.json Read,Grep,Glob
+      - name: "Code: do the files match the plan?"
+        run: |
+          python3 pipeline/4-write/check.py answer.json in/plan.json "app/$APP.yaml" | tee -a "$GITHUB_STEP_SUMMARY"
+      # Only this step can write to the repo, and only to its own branch.
+      - name: Push a branch for you to review
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -qc "agent/$APP"
+          git add "app/$APP.yaml"
+          git commit -qm "Propose $APP"
+          git push -q --force "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" "agent/$APP"
+          echo "**Next:** [review it and open the pull request](https://github.com/$GITHUB_REPOSITORY/compare/main...agent/$APP?expand=1)" >> "$GITHUB_STEP_SUMMARY"

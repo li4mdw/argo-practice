@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["image", "docs_repo", "docs_path"],
+  "properties": {
+    "image": {"type": "string"},
+    "docs_repo": {"type": "string"},
+    "docs_path": {"type": "string"}
+  }
+}
