@@ -1,0 +1,58 @@
+# Every change to app/ must pass the rules and really run before you merge it.
+#
+#   rules (seconds)  ->  try it in a throwaway cluster (minutes)
+#
+# The cluster lives on GitHub's machine and is deleted afterwards. It can't reach
+# the real one. Push a branch called try/<anything> to test without a pull request.
+name: Verify
+
+on:
+  pull_request:
+    paths: ["app/**", "verify/**", ".github/workflows/verify.yaml"]
+  push:
+    branches: [main, "try/**"]
+    paths: ["app/**", "verify/**", ".github/workflows/verify.yaml"]
+
+permissions: {contents: read}
+
+defaults:
+  run: {shell: bash}
+
+jobs:
+  rules:
+    name: Rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+
+      - name: Install Kyverno's command line tool
+        run: |
+          curl -sSfLo k.tgz https://github.com/kyverno/kyverno/releases/download/v1.20.0/kyverno-cli_v1.20.0_linux_x86_64.tar.gz
+          echo "06b8f3ca7b5626473be8fb4d343ad54ab84e317142766f72420e7d44b80942e2  k.tgz" | sha256sum -c
+          tar xzf k.tgz -C "$RUNNER_TEMP" kyverno
+
+      - name: Check every app against verify/rules
+        run: '"$RUNNER_TEMP/kyverno" apply verify/rules/ --resource app/'
+
+  try-it:
+    name: Try it in a throwaway cluster
+    needs: rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+
+      # The same K3s version as the real cluster, with Traefik and local-path.
+      - name: Start the throwaway cluster
+        run: |
+          curl -sSfLo k3d https://github.com/k3d-io/k3d/releases/download/v5.9.0/k3d-linux-amd64
+          echo "06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0  k3d" | sha256sum -c
+          chmod +x k3d
+          ./k3d cluster create throwaway --wait --timeout 180s -p "8080:80@loadbalancer" \
+            --image rancher/k3s:v1.37.4-k3s1@sha256:df13d70f3ae9f8b4fc60516ef6c78d6f7da7367e41016611ed9a7f2e9b804f9a
+
+      - name: Deploy everything and test it
+        run: python3 verify/try-it.py http://localhost:8080/
