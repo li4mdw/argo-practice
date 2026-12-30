@@ -1,0 +1,19 @@
+# The same K3s version as the real cluster, with Traefik and local-path. It lives
+# on GitHub's machine and is deleted with it.
+name: Start the sandbox cluster
+description: K3s, on the machine that runs this job
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        mkdir -p "$RUNNER_TEMP/bin"
+        curl -sSfLo "$RUNNER_TEMP/bin/k3d" https://github.com/k3d-io/k3d/releases/download/v5.9.0/k3d-linux-amd64
+        echo "06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0  $RUNNER_TEMP/bin/k3d" | sha256sum -c
+        chmod +x "$RUNNER_TEMP/bin/k3d"
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+        # Stands in for storage01, so backups can run.
+        mkdir -m 777 /tmp/sandbox-backups
+        "$RUNNER_TEMP/bin/k3d" cluster create sandbox --wait --timeout 180s -p "8080:80@loadbalancer" \
+          -v /tmp/sandbox-backups:/tmp/sandbox-backups@all \
+          --image rancher/k3s:v1.37.4-k3s1@sha256:df13d70f3ae9f8b4fc60516ef6c78d6f7da7367e41016611ed9a7f2e9b804f9a

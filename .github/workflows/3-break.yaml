@@ -1,0 +1,87 @@
+# Attacks an app in a sandbox, fixes what breaks, and attacks it again.
+#
+#   Two breaker agents write attacks: one on the app, one on what's around it.
+#   Code runs them, and decides what broke. No failing test, no finding.
+#   The writer agent fixes what broke. It can't touch the attacks or tests.
+#   Then the old attacks run again with new ones, for at most 3 rounds.
+#   You review the fixes on a branch.
+#
+# To attack an app that isn't merged yet, pick its branch under "Use workflow from".
+# Attacks that worked are kept in pipeline/6-sandbox/attacks, so stage 6 runs
+# them on every change from then on.
+name: "3. Break an app"
+
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: The name of an app in app/, such as flask
+        required: true
+
+permissions: {contents: read}
+
+concurrency: break
+
+defaults:
+  run: {shell: bash}
+
+jobs:
+  round1:
+    name: Round 1
+    uses: ./.github/workflows/break-round.yaml
+    with: {app: "${{ inputs.app }}", round: 1}
+    secrets: inherit
+
+  round2:
+    name: Round 2
+    needs: round1
+    if: needs.round1.outputs.broken == 'true'
+    uses: ./.github/workflows/break-round.yaml
+    with: {app: "${{ inputs.app }}", round: 2}
+    secrets: inherit
+
+  round3:
+    name: Round 3
+    needs: round2
+    if: needs.round2.outputs.broken == 'true'
+    uses: ./.github/workflows/break-round.yaml
+    with: {app: "${{ inputs.app }}", round: 3, last: true}
+    secrets: inherit
+
+  result:
+    name: Result
+    needs: [round1, round2, round3]
+    if: ${{ !cancelled() && needs.round1.outputs.broken != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {contents: write}
+    env:
+      APP: ${{ inputs.app }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with: {pattern: "results-*", path: results}
+      # Only take a fix if the attacks were run on it afterwards.
+      - name: Drop any fix that was never tested
+        id: tested
+        run: echo "round=$(ls -d results/results-* | sort | tail -1 | grep -o '[0-9]*$')" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/round
+        with: {before: "${{ steps.tested.outputs.round }}"}
+      - name: Summarise, and keep the attacks that were beaten
+        run: |
+          python3 pipeline/7-break/check.py keep "results/results-${{ steps.tested.outputs.round }}/results.json" disputed.json ever.json "$APP" | tee -a "$GITHUB_STEP_SUMMARY"
+      # Only this step can write to the repo, and only to its own branch.
+      - name: Push a branch for you to review
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git add app pipeline/6-sandbox/attacks
+          if [ -f "$APP/Dockerfile" ]; then git add "$APP"/*.py; fi
+          if git diff --cached --quiet; then echo "Nothing to change." | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -qc "agent/harden-$APP"
+          git commit -qm "Harden $APP against the attacks that worked"
+          git push -q --force "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" "agent/harden-$APP"
+          echo "**Next:** [review the fixes and open the pull request](https://github.com/$GITHUB_REPOSITORY/compare/main...agent/harden-$APP?expand=1)" >> "$GITHUB_STEP_SUMMARY"

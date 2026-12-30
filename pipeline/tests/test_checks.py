@@ -10,6 +10,7 @@ import yaml
 
 ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT / "1-find"))
+sys.path.insert(0, str(ROOT / "6-sandbox"))
 
 
 def load(path):
@@ -19,7 +20,8 @@ def load(path):
     return module
 
 
-find, research, fit, room, write = (load(p) for p in ("1-find/check", "2-research/check", "3-fit/check", "3-fit/room", "4-write/check"))
+find, research, fit, room, write, attack, breaks = (load(p) for p in (
+    "1-find/check", "2-research/check", "3-fit/check", "3-fit/room", "4-write/check", "6-sandbox/attack", "7-break/check"))
 
 
 class Find(unittest.TestCase):
@@ -183,6 +185,58 @@ class Write(unittest.TestCase):
         self.assertEqual(kinds, ["NetworkPolicy", "CronJob"])
         self.assertEqual(len(write.extras(PLAN, self.docs)[0]["spec"]["egress"]), 2)
         self.assertEqual(len(write.extras(PLAN | {"internet": False}, self.docs)[0]["spec"]["egress"]), 1)
+
+
+class Attack(unittest.TestCase):
+    ONE = {"name": "empty-note", "app": "flask", "claim": "", "tries": "", "from": "neighbour", "event": "none", "event_on": "",
+           "script": "print('HELD: ok' if True else 'BROKEN: no')", "check": ""}
+
+    def why(self, taken=(), **changes):
+        return breaks.bad_attack(self.ONE | changes, ["flask"], set(taken))
+
+    def test_good(self):
+        self.assertIsNone(self.why())
+
+    def test_unusable(self):
+        self.assertIn("already used", self.why(taken=["empty-note"]))
+        self.assertIn("isn't running", self.why(app="billing"))
+        self.assertIn("isn't running", self.why(event="stop", event_on="billing"))
+        self.assertIn("valid Python", self.why(script="print("))
+        self.assertIn("both verdicts", self.why(script="print('BROKEN: always')"))
+
+    def test_only_a_clear_verdict_counts(self):
+        self.assertEqual(attack.verdict("trying\nBROKEN: got 500\n"), ("BROKEN", "got 500"))
+        self.assertEqual(attack.verdict("HELD: got 400")[0], "HELD")
+        self.assertEqual(attack.verdict("BROKEN: maybe\nTraceback: it crashed")[0], "UNPROVEN")
+        self.assertEqual(attack.verdict("")[0], "UNPROVEN")
+
+
+class Fix(unittest.TestCase):
+    PATH = "app/demo.yaml"
+    OLD = (Path(__file__).parent / "good.yaml").read_text()
+    RULE = "\n---\n{kind: NetworkPolicy, metadata: {name: demo}, spec: {podSelector: {}}}\n"
+
+    def why(self, new, path=PATH, may_change=(PATH, "demo/app.py")):
+        return breaks.bad_fix(path, self.OLD, new, may_change) or ""
+
+    def test_good(self):
+        self.assertEqual(self.why(self.OLD + self.RULE), "")
+        self.assertEqual(self.why("x = 1", "demo/app.py"), "")
+
+    def test_changing_the_tests_instead(self):
+        self.assertIn("isn't a file", self.why("[]", "pipeline/6-sandbox/attacks/demo.yaml"))
+
+    def test_removing_what_was_attacked(self):
+        self.assertIn("lost or changed", self.why(self.OLD.split("---")[-1]))
+
+    def test_another_image(self):
+        self.assertIn("lost or changed", self.why(self.OLD.replace("demo/demo:", "evil/demo:")))
+
+    def test_new_kind(self):
+        self.assertIn("not allowed", self.why(self.OLD + self.RULE.replace("NetworkPolicy", "ClusterRoleBinding")))
+
+    def test_reaching_the_node(self):
+        self.assertIn("hostNetwork", self.why(self.OLD.replace("containers:", "hostNetwork: true\n      containers:", 1)))
 
 
 if __name__ == "__main__":

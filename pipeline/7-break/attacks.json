@@ -1,0 +1,27 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["attacks"],
+  "properties": {
+    "attacks": {
+      "type": "array",
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "app", "claim", "tries", "from", "event", "event_on", "script", "check"],
+        "properties": {
+          "name": {"type": "string"},
+          "app": {"type": "string"},
+          "claim": {"type": "string"},
+          "tries": {"type": "string"},
+          "from": {"enum": ["neighbour", "app"]},
+          "event": {"enum": ["none", "delete_pod", "stop"]},
+          "event_on": {"type": "string"},
+          "script": {"type": "string"},
+          "check": {"type": "string"}
+        }
+      }
+    }
+  }
+}

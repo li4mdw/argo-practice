@@ -11,10 +11,10 @@ name: "2. Verify a change"
 
 on:
   pull_request:
-    paths: ["app/**", "pipeline/**", ".github/workflows/2-verify.yaml"]
+    paths: ["app/**", "flask/**", "pipeline/**", ".github/actions/**", ".github/workflows/2-verify.yaml"]
   push:
     branches: [main, "try/**"]
-    paths: ["app/**", "pipeline/**", ".github/workflows/2-verify.yaml"]
+    paths: ["app/**", "flask/**", "pipeline/**", ".github/actions/**", ".github/workflows/2-verify.yaml"]
 
 permissions: {contents: read}
 
@@ -43,22 +43,12 @@ jobs:
     name: 6. Sandbox
     needs: rules
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: {persist-credentials: false}
 
-      # The same K3s version as the real cluster, with Traefik and local-path.
-      - name: Start the sandbox cluster
-        run: |
-          curl -sSfLo k3d https://github.com/k3d-io/k3d/releases/download/v5.9.0/k3d-linux-amd64
-          echo "06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0  k3d" | sha256sum -c
-          chmod +x k3d
-          # Stands in for storage01, so backups can run.
-          mkdir -m 777 /tmp/sandbox-backups
-          ./k3d cluster create sandbox --wait --timeout 180s -p "8080:80@loadbalancer" \
-            -v /tmp/sandbox-backups:/tmp/sandbox-backups@all \
-            --image rancher/k3s:v1.37.4-k3s1@sha256:df13d70f3ae9f8b4fc60516ef6c78d6f7da7367e41016611ed9a7f2e9b804f9a
+      - uses: ./.github/actions/sandbox
 
       - name: Deploy everything and test it
         run: python3 pipeline/6-sandbox/run.py http://localhost:8080/
