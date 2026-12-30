@@ -19,7 +19,7 @@ spec:
           env:
             - {name: POSTGRES_USER, value: notes}
             - {name: POSTGRES_DB, value: notes}
-            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+            - {name: PGDATA, value: /tmp/pgdata}
             - name: POSTGRES_PASSWORD
               valueFrom: {secretKeyRef: {name: notes-db, key: password}}
           ports:
