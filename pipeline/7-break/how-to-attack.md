@@ -27,14 +27,13 @@ How an attack runs, in a sandbox cluster that is thrown away afterwards:
   what the first script printed in the FIRST_OUTPUT environment variable.
 - "app" is the name of the app it attacks.
 
-The last script's last line must be one of:
+The last script must end by printing one of these, as its last line:
     BROKEN: <exactly what you saw>
     HELD: <exactly what you saw>
 Print BROKEN only when the script itself saw the claim fail. Print HELD only when
 it saw the claim hold: if the claim says "refused with a 4xx" and it got a 200,
-that is BROKEN. If it couldn't test
-it, such as when it can't connect at first, print something else. Set a timeout on
-every request, and allow a few seconds for normal start-up.
+that is BROKEN. If it couldn't test it, print neither. Set a timeout on every
+request, and allow a few seconds for normal start-up.
 
 "claim" is what should always be true, in one plain sentence. Make it something
 the app's owner would agree with, for a small private cluster with one user. A

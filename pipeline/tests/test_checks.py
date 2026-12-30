@@ -205,10 +205,10 @@ class Attack(unittest.TestCase):
         self.assertIn("both verdicts", self.why(script="print('BROKEN: always')"))
 
     def test_only_a_clear_verdict_counts(self):
-        self.assertEqual(attack.verdict("trying\nBROKEN: got 500\n"), ("BROKEN", "got 500"))
-        self.assertEqual(attack.verdict("HELD: got 400")[0], "HELD")
-        self.assertEqual(attack.verdict("BROKEN: maybe\nTraceback: it crashed")[0], "UNPROVEN")
-        self.assertEqual(attack.verdict("")[0], "UNPROVEN")
+        self.assertEqual(attack.verdict("trying\nBROKEN: got 500\n", True), ("BROKEN", "got 500"))
+        self.assertEqual(attack.verdict("HELD: got 400\ndone", True)[0], "HELD")
+        self.assertEqual(attack.verdict("BROKEN: maybe\nTraceback: it crashed", False)[0], "UNPROVEN")
+        self.assertEqual(attack.verdict("nothing", True)[0], "UNPROVEN")
 
 
 class Fix(unittest.TestCase):

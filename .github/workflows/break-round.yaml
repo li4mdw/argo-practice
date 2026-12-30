@@ -73,7 +73,7 @@ jobs:
         with: {pattern: "attacks-${{ inputs.round }}-*", merge-multiple: true, path: in}
       - name: Can these attacks be used?
         run: |
-          python3 pipeline/7-break/check.py attacks "$APP" in/software.json in/system.json earlier.json disputed.json attacks.json | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 pipeline/7-break/check.py attacks "$APP" in/software.json in/system.json earlier.json disputed.json ever.json attacks.json | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: ./.github/actions/sandbox
       - name: Run each attack in the sandbox
         run: mkdir -p "out/results-$ROUND" && python3 pipeline/6-sandbox/attack.py http://localhost:8080/ attacks.json "out/results-$ROUND/results.json"

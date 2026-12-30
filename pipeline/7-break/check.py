@@ -1,7 +1,7 @@
 """Stage 7 checks.
 
 check.py target APP                             who is under attack, and which files a fix may change
-check.py attacks APP SOFTWARE SYSTEM EARLIER DISPUTED OUT    are the breakers' attacks usable?
+check.py attacks APP SOFTWARE SYSTEM EARLIER DISPUTED EVER_BROKEN OUT    are the breakers' attacks usable?
 check.py results RESULTS                         show what happened
 check.py fix ANSWER RESULTS APP DISPUTED_OUT    is the fix allowed? Writes the files if so
 check.py keep RESULTS DISPUTED EVER_BROKEN APP              summarise, and keep the attacks that were beaten
@@ -113,11 +113,11 @@ def table(results):
         print(f"| {tidy(r['name'])} | {tidy(r['claim'])} | {r['result']} | {tidy(r['evidence'], 400)} |")
 
 
-def attacks(app, software, system, earlier, disputed, out):
-    old, skip = read(earlier), read(disputed)
+def attacks(app, software, system, earlier, disputed, ever_broken, out):
+    old, skip, ever = read(earlier), read(disputed), read(ever_broken)
     running = target(app)["running"]
     # Every attack that gave a clear answer runs again, to catch a fix that undoes another.
-    chosen = [a for a in old if a["result"] != "UNPROVEN" and "script" in a and a["name"] not in skip]
+    chosen = [a for a in old if (a["result"] != "UNPROVEN" or a["name"] in ever) and "script" in a and a["name"] not in skip]
     taken = {a["name"] for a in old}
     print("## Attacks\n\n| Breaker | Attack | What it does | Used? |\n|---|---|---|---|")
     for breaker, file in (("Software", software), ("System", system)):
@@ -171,7 +171,9 @@ def keep(results_file, disputed_file, ever_broken_file, app):
     beaten = [r for r in results if r["result"] == "HELD" and r["name"] in ever]
     left = [r for r in results if r["result"] == "BROKEN"]
     print(f"## 7. Break: the result for {app}\n")
-    print(f"{len(beaten)} fault(s) found and fixed. {len(left)} still broken. {len(disputed)} for you to judge.\n")
+    unsure = [r for r in results if r["result"] == "UNPROVEN" and r["name"] in ever]
+    print(f"{len(beaten)} fault(s) found and fixed. {len(left)} still broken. {len(unsure)} changed, but not proven fixed. "
+          f"{len(disputed)} for you to judge.\n")
     table(results)
     for name, why in disputed.items():
         print(f"\n**You decide, {tidy(name)}:** the writer says it isn't a fault. {tidy(why, 400)}")

@@ -2,7 +2,7 @@
 
 Usage: attack.py URL ATTACKS_JSON RESULTS_OUT
 
-An attack is a Python script that runs in its own Pod. Its last line must be
+An attack is a Python script that runs in its own Pod. It must print
 "BROKEN: what it saw" or "HELD: what it saw". Anything else proves nothing. An
 attack only counts as BROKEN if it works twice. Code also watches the apps: if
 one crashes or doesn't come back, that is BROKEN whatever the script says.
@@ -25,13 +25,14 @@ KEPT = Path(__file__).parent / "attacks"
 TIME_FOR_ALL = 15 * 60
 
 
-def verdict(output):
-    """The script's own answer: the last line, if it says BROKEN or HELD."""
+def verdict(output, finished):
+    """The script's own answer: its last BROKEN or HELD line, if it didn't crash."""
     lines = output.strip().splitlines() or [""]
-    match = re.match(r"(BROKEN|HELD)\b:?\s*(.*)", lines[-1].strip())
-    if match:
-        return match[1], match[2][:600]
-    return "UNPROVEN", ("the script gave no verdict: " + " / ".join(lines[-3:]))[:600]
+    answers = [m for line in lines if (m := re.match(r"(BROKEN|HELD)\b:?\s*(.*)", line.strip()))]
+    if answers and finished:
+        return answers[-1][1], answers[-1][2][:600]
+    why = "the script gave no verdict: " if finished else "the script crashed or ran out of time: "
+    return "UNPROVEN", (why + " / ".join(lines[-3:]))[:600]
 
 
 def pod(name, script, labels, first_output):
@@ -65,7 +66,7 @@ def run_script(script, labels, first_output=""):
         time.sleep(2)
     output = run.kubectl("logs", "attack", "--tail=60", check=False).stdout[-6000:]
     run.kubectl("delete", "pod", "attack", "--wait=true")
-    return output
+    return output, status.get("phase") == "Succeeded"
 
 
 def app_pods(obj):
@@ -100,7 +101,7 @@ def once(a, apps):
                 run.kubectl("delete", "pod", p["metadata"]["name"], "--wait=false", check=False)
         delete = threading.Timer(5, kill)
         delete.start()
-    output = run_script(a["script"], labels)
+    output, finished = run_script(a["script"], labels)
     if delete:
         delete.join()
     if a["event"] == "stop":
@@ -114,8 +115,8 @@ def once(a, apps):
         if uid in after and after[uid][1] > count:
             return "BROKEN", f"code saw a container in {name} crash and restart"
     if a["check"]:
-        output = run_script(a["check"], labels, output)
-    return verdict(output)
+        output, finished = run_script(a["check"], labels, output)
+    return verdict(output, finished)
 
 
 def try_attack(a, apps):
@@ -136,7 +137,7 @@ def no_internet(apps):
         subprocess.run(["sudo", "iptables", "-I", "DOCKER-USER", *rule], check=True)
     test = ("import socket\ntry:\n socket.create_connection(('1.1.1.1', 443), 5); print('OPEN')\n"
             "except OSError: print('CLOSED')")
-    if run_script(test, {}).strip() != "CLOSED":
+    if run_script(test, {})[0].strip() != "CLOSED":
         raise RuntimeError("the attackers can reach the internet, so no attack was run")
 
 
