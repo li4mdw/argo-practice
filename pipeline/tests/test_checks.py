@@ -107,7 +107,7 @@ PLAN = FACTS | {"memory_request_mi": 512, "memory_limit_mi": 1024, "cpu_request_
 
 
 class Fit(unittest.TestCase):
-    ROOM = {"largest_memory_request_that_fits_mi": 1000, "storage_free_gi": 5, "name_already_used": False}
+    ROOM = {"largest_memory_request_that_fits_mi": 1000, "largest_memory_limit_mi": 1500, "storage_free_gi": 5, "name_already_used": False}
 
     def why(self, room=None, **changes):
         return " ".join(fit.problems(PLAN | changes, FACTS, self.ROOM | (room or {})))
@@ -129,11 +129,13 @@ class Fit(unittest.TestCase):
     def test_name_taken(self):
         self.assertIn("already running", self.why(room={"name_already_used": True}))
 
-    def test_room_counts_every_copy(self):
-        app = {"kind": "Deployment", "metadata": {"name": "a"}, "spec": {"replicas": 3, "template": {"spec": {"containers": [
-            {"resources": {"requests": {"memory": "100Mi"}}}]}}}}
-        cluster = {"nodes": 3, "memory_per_node_mi": 4096, "memory_used_by_system_per_node_mi": 1096, "storage_free_gi": 10}
-        self.assertEqual(room.room(cluster, [app], "b")["largest_memory_request_that_fits_mi"], 2850)
+    def test_limit_no_node_can_give(self):
+        self.assertIn("emptiest node", self.why(room={"largest_memory_limit_mi": 900}))
+
+    def test_room_uses_the_fullest_node(self):
+        cluster = {"memory_per_node_mi": 4000, "memory_used_mi": [2000, 3000], "storage_free_gi": 10}
+        left = room.room(cluster, [], "b")
+        self.assertEqual((left["largest_memory_request_that_fits_mi"], left["largest_memory_limit_mi"]), (1000, 2000))
 
 
 class Write(unittest.TestCase):

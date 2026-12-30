@@ -1,9 +1,10 @@
 # What the system agent knows about the cluster. GitHub can't reach the real one,
 # so keep this up to date by hand.
 nodes: 3
-memory_per_node_mi: 4096
-# K3s, monitoring and Argo CD. An estimate: check it with "kubectl top nodes".
-memory_used_by_system_per_node_mi: 1800
+# What each node can use, and what everything running on it uses now. Measured
+# with "kubectl top nodes" on 2026-12-30: k3s01, k3s02, k3s03.
+memory_per_node_mi: 3925
+memory_used_mi: [2748, 2434, 2979]
 # All three nodes' disks share one 15 GB space on the PC.
 storage_free_gi: 10
 storage:

@@ -16,20 +16,20 @@ def mi(text):
 
 
 def room(cluster, objects, name):
-    asked, stored = 0, 0
+    stored = 0
     for o in objects:
         if o["kind"] in {"Deployment", "StatefulSet"}:
-            for box in o["spec"]["template"]["spec"]["containers"]:
-                asked += o["spec"].get("replicas", 1) * mi(box["resources"]["requests"]["memory"])
             for claim in o["spec"].get("volumeClaimTemplates", []):
                 stored += mi(claim["spec"]["resources"]["requests"]["storage"])
         elif o["kind"] == "PersistentVolumeClaim":
             stored += mi(o["spec"]["resources"]["requests"]["storage"])
-    per_node = cluster["memory_per_node_mi"] - cluster["memory_used_by_system_per_node_mi"]
+    free = [cluster["memory_per_node_mi"] - used for used in cluster["memory_used_mi"]]
     names = {o["metadata"]["name"] for o in objects}
     return {
-        # Assume the apps are spread evenly, and that one node may be down.
-        "largest_memory_request_that_fits_mi": per_node - asked // max(cluster["nodes"] - 1, 1),
+        # It should start on any node, even the fullest one.
+        "largest_memory_request_that_fits_mi": min(free),
+        # Above this, no node could ever give it what it's allowed to use.
+        "largest_memory_limit_mi": max(free),
         "storage_free_gi": cluster["storage_free_gi"] - -(-stored // 1024),
         "name_already_used": name in names,
         "apps_running": sorted(names),

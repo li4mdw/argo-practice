@@ -23,6 +23,8 @@ def problems(plan, facts, room):
         found.append(f"a limit of {limit} Mi would let one app take half a node")
     if request > room["largest_memory_request_that_fits_mi"]:
         found.append(f"it asks for {request} Mi, but only {room['largest_memory_request_that_fits_mi']} Mi fits on a node")
+    if limit > room["largest_memory_limit_mi"]:
+        found.append(f"it may use {limit} Mi, but the emptiest node has only {room['largest_memory_limit_mi']} Mi free")
     if not 5 <= plan["cpu_request_m"] <= 1000:
         found.append(f"a CPU request of {plan['cpu_request_m']}m is out of range")
     use = {v["path"]: v["use"] for v in facts["volumes"]}
