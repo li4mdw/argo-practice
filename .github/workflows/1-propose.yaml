@@ -13,6 +13,7 @@
 name: "1. Propose an app"
 
 on:
+  push: {branches: [try/propose]}
   workflow_dispatch:
     inputs:
       app:
@@ -34,7 +35,7 @@ defaults:
   run: {shell: bash}
 
 env:
-  APP: ${{ inputs.app }}
+  APP: ${{ inputs.app || 'jellyfin' }}
   CLAUDE_VERSION: 2.1.358
   WORK: ${{ github.workspace }}/../work
 
@@ -113,7 +114,7 @@ jobs:
         with: {pattern: "facts", merge-multiple: true, path: in}
       - name: Work out how much room is left
         env:
-          DECISION: ${{ inputs.decision }}
+          DECISION: This is a practice install. Media is only a few test files, so temporary storage is fine for /media.
         run: |
           python3 pipeline/3-fit/room.py pipeline/3-fit/cluster.yaml app "$APP" | tee room.json
           mkdir -p "$WORK" && cp -r app "$WORK/apps" && cp pipeline/3-fit/cluster.yaml room.json in/facts.json "$WORK"
@@ -159,8 +160,8 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -qc "agent/$APP"
+          git switch -qc "try/agent-$APP"
           git add "app/$APP.yaml"
           git commit -qm "Propose $APP"
-          git push -q --force "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" "agent/$APP"
-          echo "**Next:** [review it and open the pull request](https://github.com/$GITHUB_REPOSITORY/compare/main...agent/$APP?expand=1)" >> "$GITHUB_STEP_SUMMARY"
+          git push -q --force "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" "try/agent-$APP"
+          echo "**Next:** [review it and open the pull request](https://github.com/$GITHUB_REPOSITORY/compare/main...try/agent-$APP?expand=1)" >> "$GITHUB_STEP_SUMMARY"
