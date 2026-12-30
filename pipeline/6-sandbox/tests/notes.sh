@@ -6,7 +6,13 @@ notes() { curl -sS -m 10 -w " (%{http_code})" -H "Host: flask.lab.test" "$@" "${
 if [ "$1" = lose ]; then
   exec kubectl --context k3d-sandbox exec notes-db-0 -- psql -U notes -d notes -c "DELETE FROM notes"
 fi
-if [ "$1" = before ]; then notes -d "keep-this-note" > /dev/null; fi
+if [ "$1" = before ]; then
+  # Right after the start, network rules can still be keeping the app from its database.
+  for try in 1 2 3 4 5 6 7 8; do
+    case $(notes -d "keep-this-note") in *"(200)") break ;; esac
+    sleep 4
+  done
+fi
 # The app may need a few seconds to find the database again after a restart.
 for try in 1 2 3 4 5 6 7 8; do
   answer=$(notes)
