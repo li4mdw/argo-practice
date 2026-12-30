@@ -24,6 +24,7 @@ spec:
               valueFrom: {secretKeyRef: {name: notes-db, key: password}}
           ports:
             - containerPort: 5432
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
           readinessProbe:
             exec: {command: [pg_isready, -h, 127.0.0.1, -U, notes]}
           volumeMounts:
@@ -91,6 +92,7 @@ spec:
                   ls -lh notes-*
               volumeMounts:
                 - {name: backups, mountPath: /backups}
+              resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
           volumes:
             - name: backups
               nfs: {server: 192.168.56.13, path: /srv/nfs/backups}
